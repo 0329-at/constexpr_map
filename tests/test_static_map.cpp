@@ -199,9 +199,15 @@ constexpr bool iterator_operations_work() {
     if ((OuiMap.end() - OuiMap.begin()) != 4) {
         return false;
     }
+    if (std::ranges::size(OuiMap) != 4 || std::ranges::empty(OuiMap)) {
+        return false;
+    }
+    if (!((OuiMap.begin() <=> OuiMap.end()) < 0)) {
+        return false;
+    }
     auto it = OuiMap.begin();
     it += 2;
-    if (it - OuiMap.begin() != 2 || it[1] != *(it + 1)) {
+    if (it - OuiMap.begin() != 2 || it[1] != *(it + 1) || 2 + OuiMap.begin() != it) {
         return false;
     }
     --it;
@@ -223,6 +229,10 @@ static_assert(iterator_operations_work());
 
 inline constexpr std::array<std::pair<int, int>, 0> EmptyData{};
 inline constexpr auto EmptyMap = static_map::make_map<EmptyData>();
+inline constexpr auto EmptyMapUnified = static_map::make_map(EmptyData);
+static_assert(EmptyMapUnified == EmptyMap);
+static_assert(std::ranges::size(EmptyMap) == 0);
+static_assert(std::ranges::empty(EmptyMap));
 static_assert(EmptyMap.empty());
 static_assert(EmptyMap.size() == 0);
 static_assert(EmptyMap.table_size() == 0);
@@ -316,6 +326,77 @@ inline constexpr auto DirectCustomBracedMapArgs =
     static_map::make_map<custom_key, int>(
         {{custom_key{5}, 50}, {custom_key{6}, 60}}, custom_key_hash{}, custom_equal{});
 static_assert(DirectCustomBracedMapArgs == DirectCustomBracedMap);
+
+inline constexpr auto CustomArrayByTemplate =
+    static_map::make_map<custom_key, int, custom_key_hash, custom_equal>(CustomData);
+static_assert(CustomArrayByTemplate.at(custom_key{22}) == 220);
+inline constexpr auto CustomArrayByTemplateAlias =
+    static_map::make__map<custom_key, int, custom_key_hash, custom_equal>(CustomData);
+static_assert(CustomArrayByTemplateAlias == CustomArrayByTemplate);
+
+// ---- non-default-constructible key/value and stateful policies ----
+
+struct no_default_key {
+    int value;
+    constexpr explicit no_default_key(int v) : value(v) {}
+    friend constexpr bool operator==(const no_default_key&, const no_default_key&) = default;
+};
+
+struct no_default_hash {
+    constexpr std::uint64_t operator()(const no_default_key& key) const noexcept {
+        return static_cast<std::uint64_t>(key.value) * 0x9e3779b97f4a7c15ULL;
+    }
+};
+
+struct no_default_value {
+    int value;
+    constexpr explicit no_default_value(int v) : value(v) {}
+};
+
+inline constexpr auto NoDefaultBraced =
+    static_map::make_map<no_default_key, no_default_value, no_default_hash>(
+        {{no_default_key{1}, no_default_value{10}},
+         {no_default_key{2}, no_default_value{20}}});
+static_assert(NoDefaultBraced.size() == 2);
+static_assert(NoDefaultBraced.at(no_default_key{2}).value == 20);
+
+inline constexpr auto NoDefaultArrayData =
+    std::to_array<std::pair<no_default_key, no_default_value>>(
+        {{no_default_key{3}, no_default_value{30}}, {no_default_key{4}, no_default_value{40}}});
+inline constexpr auto NoDefaultArray =
+    static_map::make_map<no_default_key, no_default_value, no_default_hash>(NoDefaultArrayData);
+static_assert(NoDefaultArray.size() == 2);
+static_assert(NoDefaultArray.at(no_default_key{4}).value == 40);
+
+struct stateful_hash {
+    int bias;
+    constexpr explicit stateful_hash(int b) : bias(b) {}
+    constexpr std::uint64_t operator()(int key) const noexcept {
+        return static_cast<std::uint64_t>(key + bias);
+    }
+};
+
+struct stateful_equal {
+    int bias;
+    constexpr explicit stateful_equal(int b) : bias(b) {}
+    constexpr bool operator()(int lhs, int rhs) const noexcept {
+        return lhs + bias == rhs + bias;
+    }
+};
+
+inline constexpr auto StatefulBraced = static_map::make_map<int, int>(
+    {{1, 10}, {2, 20}}, stateful_hash{3}, stateful_equal{4});
+static_assert(StatefulBraced.size() == 2);
+static_assert(StatefulBraced.at(2) == 20);
+static_assert(StatefulBraced.hash_function().bias == 3);
+static_assert(StatefulBraced.key_eq().bias == 4);
+
+inline constexpr auto StatefulArrayData = std::to_array<std::pair<int, int>>({{5, 50}, {6, 60}});
+inline constexpr auto StatefulArray = static_map::make_map<int, int>(
+    StatefulArrayData, stateful_hash{3}, stateful_equal{4});
+static_assert(StatefulArray.at(6) == 60);
+static_assert(StatefulArray.hash_function().bias == 3);
+static_assert(StatefulArray.key_eq().bias == 4);
 
 // ---- compile-time diagnostics ----
 
@@ -521,6 +602,14 @@ TEST_CASE(static_map_runtime_strings_enums_custom_and_small) {
     CHECK_EQ(BracedListTwenty.size(), 20U);
     CHECK_EQ(BracedListTwenty.at(19), 119);
     CHECK_EQ(DirectCustomBracedMap.at(custom_key{5}), 50);
+    CHECK(EmptyMapUnified == EmptyMap);
+    CHECK_EQ(CustomArrayByTemplate.at(custom_key{22}), 220);
+    CHECK_EQ(NoDefaultBraced.at(no_default_key{2}).value, 20);
+    CHECK_EQ(NoDefaultArray.at(no_default_key{4}).value, 40);
+    CHECK_EQ(StatefulBraced.at(2), 20);
+    CHECK_EQ(StatefulBraced.hash_function().bias, 3);
+    CHECK_EQ(StatefulBraced.key_eq().bias, 4);
+    CHECK_EQ(StatefulArray.at(6), 60);
 }
 
 TEST_CASE(static_map_runtime_zero_allocation) {

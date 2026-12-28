@@ -171,12 +171,27 @@ template<const auto& Data,
          class KeyEqual = std::equal_to<data_key_t<Data>>>
 consteval auto make__map()   // 等价拼写：make_map()
     -> map<data_key_t<Data>, data_mapped_t<Data>, data_size_v<Data>, Hash, KeyEqual>;
+
+// 两个直接内联重载共享相同的 <Key, T, Hash, KeyEqual> 模板参数顺序，
+// N 始终由实参推导（函数模板允许推导参数位于默认参数之后）：
+template<class Key, class T, class Hash = static_map::hash<Key>,
+         class KeyEqual = std::equal_to<Key>, std::size_t N>
+consteval auto make_map(std::array<std::pair<Key, T>, N> entries,
+                        Hash = {}, KeyEqual = {})
+    -> map<Key, T, N, Hash, KeyEqual>;
+
+template<class Key, class T, class Hash = static_map::hash<Key>,
+         class KeyEqual = std::equal_to<Key>, std::size_t N>
+consteval auto make_map(const std::pair<Key, T> (&entries)[N],
+                        Hash = {}, KeyEqual = {})
+    -> map<Key, T, N, Hash, KeyEqual>;
 ```
 
 - `static_map::make__map<OuiData>()`（等价拼写 `static_map::make_map<OuiData>()`）：命名空间常量数据入口。
-- 直接内联数组重载：`static_map::make_map(std::array<std::pair<Key,T>, N>, Hash = {}, KeyEqual = {})`，以及 `make__map` 同名重载；支持显式 `Key/T`（`make_map<Key,T>(array)`）或全部由数组推导。
+- 直接内联数组重载：`static_map::make_map(std::array<std::pair<Key,T>, N>, Hash = {}, KeyEqual = {})`，以及 `make__map` 同名重载；支持显式 `Key/T` 和策略（`make_map<Key,T>(array)`、`make_map<Key,T,MyHash,MyEqual>(array)`）或全部由数组/实参推导。
 - 花括号初始化列表重载：`make_map<Key, T>({{k0, v0}, ...})` / `make__map<Key, T>({{k0, v0}, ...})`，整个初始化列表是单个实参，形参为 `const std::pair<Key, T> (&)[N]`；`N` 由列表元素个数推导，不设固定 arity 上限。
-- 可选自定义哈希/相等策略：`static_map::make__map<OuiData, MyHash, MyEqual>()`、`make_map<OuiData, MyHash, MyEqual>()`，数组重载的 `(array, MyHash{}, MyEqual{})`，或花括号重载的 `<Key, T, MyHash, MyEqual>(...)` / `(..., MyHash{}, MyEqual{})`。
+- 两个直接内联重载统一使用 `<Key, T, Hash, KeyEqual>` 模板参数顺序，`N` 始终由数组或初始化列表推导，不作为显式模板参数提供（旧式 `make_map<Key, T, N>(array)` 不再支持）。
+- 可选自定义哈希/相等策略：`static_map::make__map<OuiData, MyHash, MyEqual>()`、`make_map<OuiData, MyHash, MyEqual>()`，直接重载的模板参数（`<Key, T, MyHash, MyEqual>(...)`）或函数实参（`(array, MyHash{}, MyEqual{})`、`({{...}}, MyHash{}, MyEqual{})`）。模板参数形式默认构造策略对象；需要传入有状态或不可默认构造的策略时，使用函数实参形式。
 - `Data` 必须是 `std::array<std::pair<Key, T>, N>` 类型的命名空间作用域常量对象；`N`、`Key`、`T` 均从 `Data` 的声明类型推导。
 - 只能用于常量表达式（`consteval`）；生成的映射是 `inline constexpr` 常量。
 
@@ -203,7 +218,9 @@ class map;
 ### 对用户数据的要求与诊断
 
 - 引用模板入口和数组入口的 `Data` 必须是 `const std::array<std::pair<Key, T>, N>&` 可绑定的常量对象，且具有静态存储期（命名空间作用域 `inline constexpr` 或 `static constexpr` 均可）；花括号初始化列表入口要求显式给出 `Key/T`，且整个列表必须是单个花括号初始化列表实参；`N` 由列表元素个数推导。
+- `N` 必须小于 `UINT32_MAX`（实现使用 32 位下标、计数与掩码索引，并需要 `N + 1` 大小的计数数组）。
 - 键必须**唯一**；`Key` 与 `T` 需要可拷贝构造（构建器会把 `Data` 中的元素复制到最终槽位）。
+- `Hash` 需可 const 调用并返回可转换为 `std::uint64_t` 的值；`KeyEqual` 需可 const 调用并返回可转换为 `bool` 的值。`Key` 与 `T` 不要求可默认构造；策略对象是否需要默认构造取决于工厂形式（模板参数形式默认构造，直接重载可传入实例）。
 - 重复键在编译期抛出 `std::invalid_argument`，消息为 `static_map: duplicate keys are not allowed`。
 - 32 个种子尝试全部失败时抛出 `std::runtime_error`（例如自定义 `Hash` 为恒定值，或两个不同键产生完全相同的 64 位预哈希）。
 - `Hash` 与 `KeyEqual` 对相等键的语义必须一致；重复键检测按 `Hash` 分桶进行，因此不一致的自定义 `Hash` 或预哈希碰撞会导致构建失败，需要更换哈希函数。
@@ -318,18 +335,18 @@ tests/
   test_main.cpp
 ```
 
-当前 `xmake run static_map_tests`：**4 个测试用例，2,628 项检查全部通过**。覆盖：
+当前 `xmake run static_map_tests`：**4 个测试用例，2,636 项检查全部通过**。覆盖：
 
-- 用户示例原样用法：`OuiData` + `static_map::make__map<OuiData>()`（以及等价的 `make_map`），类型推导为 `static_map::map<int32_t, string_view, 4>`；直接内联数组重载（显式 `Key/T`、全推导、临时数组、自定义 `Hash`）均有编译期断言；花括号初始化列表形式覆盖精确示例 `make_map<std::int32_t, std::string_view>({{32, "xxx"}, {2, "x"}})`、`make__map` 等价拼写、1 对与 20 对（超过原 16 对上限）、自定义 `Hash/KeyEqual`（模板参数与函数实参两种传法）；`at` / `at_unchecked` / `find` / `contains` / `count` / 缺失键 / 迭代顺序与内容 / 输入顺序无关的逻辑相等；
-- 空表、单元素、2 键、256 键（2 的幂规模，触发种子重试与不变量碰撞检测）全量验证；字符串键、枚举键、自定义键与自定义 `Hash` / `KeyEqual`；
-- 随机访问迭代器（`operator[]`、相减、`std::reverse_iterator`、`std::ranges::find_if`）与真实 `const pair<Key,T>&` 引用；
+- 用户示例原样用法：`OuiData` + `static_map::make__map<OuiData>()`（以及等价的 `make_map`），类型推导为 `static_map::map<int32_t, string_view, 4>`；直接内联数组重载（显式 `Key/T`、全推导、临时数组、统一策略模板参数、自定义 `Hash`）均有编译期断言；花括号初始化列表形式覆盖精确示例 `make_map<std::int32_t, std::string_view>({{32, "xxx"}, {2, "x"}})`、`make__map` 等价拼写、1 对与 20 对（超过原 16 对上限）、自定义 `Hash/KeyEqual`（模板参数与函数实参两种传法）；`at` / `at_unchecked` / `find` / `contains` / `count` / 缺失键 / 迭代顺序与内容 / 输入顺序无关的逻辑相等；
+- 空表、单元素、2 键、256 键（2 的幂规模，触发种子重试与不变量碰撞检测）全量验证；字符串键、枚举键、自定义键、不可默认构造的键值类型、有状态 `Hash` / `KeyEqual`，以及默认 `Hash` / `KeyEqual`；
+- 随机访问迭代器（`operator[]`、`n + it`、相减、`<=>`、`std::reverse_iterator`、`std::ranges` 的 `size` / `empty` / `find_if`）与真实 `const pair<Key,T>&` 引用；
 - 编译期诊断：重复键抛 `std::invalid_argument`（数组入口与花括号初始化列表入口均覆盖），恒定哈希导致种子耗尽抛 `std::runtime_error`；
 - 零分配验证：替换全局 `operator new` 后，查找与遍历期间全局分配次数为 0；
 - 不可拷贝、不可移动、不可赋值的类型特征检查。
 
 额外验证：
 
-- 使用 `-D_GLIBCXX_DEBUG -D_GLIBCXX_DEBUG_PEDANTIC -D_GLIBCXX_ASSERTIONS` 编译并运行全部测试通过，无 libstdc++ 调试检查触发（检查数 2,628）。
+- 使用 `-D_GLIBCXX_DEBUG -D_GLIBCXX_DEBUG_PEDANTIC -D_GLIBCXX_ASSERTIONS` 编译并运行全部测试通过，无 libstdc++ 调试检查触发（检查数 2,636）。
 - 本机 MSYS2 工具链未安装 `libasan` / `libubsan`，因此未提供 ASan/UBSan 结果。
 - 演示程序读取 `src/oui_data.hpp` 并正确输出 OUI 键值。
 - 可选的 100k 目标已实际构建并运行（见性能部分）。
@@ -339,7 +356,7 @@ tests/
 
 - 仅一个容器、仅编译期构造；不提供运行时动态映射、有序查找、修改、节点句柄、`extract` / `merge` 或任何基准/回退容器。
 - 仅使用 C++26 标准库，无第三方依赖；没有模块接口，没有 #embed，不关心用户如何生成数据头文件。
-- 在 GCC 16.2.0 / Windows x86_64 上验证；未在 Clang、MSVC、Linux 或 macOS 验证。
+- 在 GCC 16.2.0 / Windows x86_64 上验证；未在 Clang、MSVC、Linux 或 macOS 验证。`N` 的上限为 `UINT32_MAX - 1`，内部 32 位索引相关的尺寸计算已避免 `N + 1` / `N + 63` 溢出，但未在 32 位目标上实测。
 - 数组入口的 `Data` 必须是 `std::array<std::pair<Key, T>, N>`，键唯一且可拷贝构造；花括号入口必须写成单个外层花括号列表 `make_map<Key, T>({{...}, {...}})`，不支持 `make_map<Key, T>({...}, {...})` 的多个独立花括号实参形式。不提供自动去重、排序输入，也不支持把 `std::initializer_list` 作为单个命名参数传入（其长度不进入类型，无法确定返回的 `N`；本库通过数组引用形参与单个初始化列表推导 `N`）。
 - 表为满负载：成员查询必须读键比较；`at_unchecked` 在键不存在时是未定义行为。未命中占主导时考虑其他结构或在外部加过滤。
 - 迭代为哈希槽位顺序，不保证键顺序。

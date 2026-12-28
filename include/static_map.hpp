@@ -13,6 +13,7 @@
 
 #include <array>
 #include <bit>
+#include <compare>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -142,7 +143,8 @@ public:
     using key_equal = KeyEqual;
 
     static constexpr size_type table_size_value = N;
-    static constexpr size_type bucket_count_value = N == 0 ? 1 : std::bit_ceil((N + 1) / 2);
+    static constexpr size_type bucket_count_value =
+        N == 0 ? 1 : std::bit_ceil(N / 2 + N % 2);
     static constexpr size_type max_attempts = 32;
     // An unlucky primary seed can make two keys in one bucket congruent modulo N for every
     // mask; the cap lets the builder abandon that seed quickly and retry the next one.
@@ -150,8 +152,8 @@ public:
 
     static_assert(std::is_copy_constructible_v<value_type>,
                   "static_map requires copy-constructible Key and T");
-    static_assert(N <= static_cast<size_type>(std::numeric_limits<std::uint32_t>::max()),
-                  "static_map supports at most UINT32_MAX entries");
+    static_assert(N < static_cast<size_type>(std::numeric_limits<std::uint32_t>::max()),
+                  "static_map supports fewer than UINT32_MAX entries");
     static_assert(bucket_count_value <=
                       static_cast<size_type>(std::numeric_limits<std::uint32_t>::max()),
                   "static_map bucket count exceeds 32-bit indices");
@@ -169,7 +171,7 @@ private:
 
     static constexpr std::uint64_t base_seed = 0x9e3779b97f4a7c15ULL;
     static constexpr std::uint64_t mask_trial_constant = 0xd6e8feb86659fd93ULL;
-    static constexpr std::size_t used_words = (N + 63) / 64;
+    static constexpr std::size_t used_words = N / 64 + (N % 64 != 0 ? 1 : 0);
 
     std::array<std::uint32_t, bucket_count_value> masks_{};
     std::array<slot, N> slots_{};
@@ -676,7 +678,8 @@ consteval auto make__map()
     return make_map<Data, Hash, KeyEqual>();
 }
 
-// Direct inline-data overloads. N is deduced from the std::array argument:
+// Direct inline-data overloads. N is deduced from the std::array argument; Hash and KeyEqual
+// follow the same <Key, T, Hash, KeyEqual> order as the other factories:
 //
 //   inline constexpr auto M = static_map::make_map(
 //       std::to_array<std::pair<std::int32_t, std::string_view>>({
@@ -684,13 +687,16 @@ consteval auto make__map()
 //           ...
 //       }));
 //
-// or with explicit Key/T:
+// or with explicit Key/T and optional policies:
 //
 //   inline constexpr auto M =
 //       static_map::make_map<std::int32_t, std::string_view>(
 //           std::to_array<std::pair<std::int32_t, std::string_view>>({ ... }));
-template<class Key, class T, std::size_t N, class Hash = hash<Key>,
-         class KeyEqual = std::equal_to<Key>>
+//   inline constexpr auto P =
+//       static_map::make_map<std::int32_t, std::string_view, MyHash, MyEqual>(
+//           std::to_array<std::pair<std::int32_t, std::string_view>>({ ... }));
+template<class Key, class T, class Hash = hash<Key>, class KeyEqual = std::equal_to<Key>,
+         std::size_t N>
 consteval auto make_map(std::array<std::pair<Key, T>, N> entries, Hash hash_value = Hash(),
                         KeyEqual equal_value = KeyEqual())
     -> map<Key, T, N, Hash, KeyEqual> {
@@ -698,8 +704,8 @@ consteval auto make_map(std::array<std::pair<Key, T>, N> entries, Hash hash_valu
                                           std::move(equal_value));
 }
 
-template<class Key, class T, std::size_t N, class Hash = hash<Key>,
-         class KeyEqual = std::equal_to<Key>>
+template<class Key, class T, class Hash = hash<Key>, class KeyEqual = std::equal_to<Key>,
+         std::size_t N>
 consteval auto make__map(std::array<std::pair<Key, T>, N> entries, Hash hash_value = Hash(),
                          KeyEqual equal_value = KeyEqual())
     -> map<Key, T, N, Hash, KeyEqual> {
@@ -718,10 +724,10 @@ consteval auto make__map(std::array<std::pair<Key, T>, N> entries, Hash hash_val
 //   static_map::make_map<Key, T, MyHash, MyEqual>({{...}, {...}});
 //   static_map::make_map<Key, T>({{...}, {...}}, MyHash{}, MyEqual{});
 //
-// N is last so that it can be deduced from the array reference while Hash and KeyEqual keep
-// their <Key, T, Hash, KeyEqual> positions.
+// N is deduced from the array reference; Hash and KeyEqual keep their
+// <Key, T, Hash, KeyEqual> positions, matching the std::array overload.
 template<class Key, class T, class Hash = hash<Key>, class KeyEqual = std::equal_to<Key>,
-         std::size_t N = 0>
+         std::size_t N>
 consteval auto make_map(const std::pair<Key, T> (&entries)[N], Hash hash_value = Hash(),
                         KeyEqual equal_value = KeyEqual())
     -> map<Key, T, N, Hash, KeyEqual> {
@@ -730,7 +736,7 @@ consteval auto make_map(const std::pair<Key, T> (&entries)[N], Hash hash_value =
 }
 
 template<class Key, class T, class Hash = hash<Key>, class KeyEqual = std::equal_to<Key>,
-         std::size_t N = 0>
+         std::size_t N>
 consteval auto make__map(const std::pair<Key, T> (&entries)[N], Hash hash_value = Hash(),
                          KeyEqual equal_value = KeyEqual())
     -> map<Key, T, N, Hash, KeyEqual> {
