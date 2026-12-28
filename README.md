@@ -57,6 +57,31 @@ int main() {
 
 `OuiData` 的生成方式（CSV、注册表、构建脚本等）由用户自行决定；库只要求它是一个命名空间作用域、具有静态存储期的 `std::array<std::pair<Key, T>, N>` 常量对象，例如 `inline constexpr auto`。完整示例见 [src/oui_data.hpp](src/oui_data.hpp) 与 [src/main.cpp](src/main.cpp)。
 
+### 直接内联数据（不经 `OuiData` 变量）
+
+也可以用 `std::to_array` 直接传入数据；`N` 从数组类型推导：
+
+```cpp
+inline constexpr auto direct = static_map::make_map(
+    std::to_array<std::pair<std::int32_t, std::string_view>>({
+        {0x000100u, "DIRECT A"},
+        {0x000101u, "DIRECT B"},
+    }));
+
+// 或显式写出 Key/T，N 仍由数组推导：
+inline constexpr auto direct_explicit =
+    static_map::make_map<std::int32_t, std::string_view>(
+        std::to_array<std::pair<std::int32_t, std::string_view>>({
+            {0x000200u, "EXPLICIT A"},
+            {0x000201u, "EXPLICIT B"},
+        }));
+```
+
+**关于 `static_map::make_map<std::int32_t, std::string_view> data{ ... };`：** 这个精确语法在标准 C++ 中无法实现：
+- 若把 `make_map` 作为变量类型（类模板），它必须至少有三个模板参数 `<Key, T, N>`；C++ 的 CTAD 不支持“显式给前两个参数、再自动推导剩余 N”，`make_map<Key, T>` 会被当作缺失模板参数。
+- 若把 `make_map` 作为函数，函数返回类型必须在声明时确定 `N`，而 `std::initializer_list` 的元素个数不是模板参数，无法从花括号列表推导返回类型；GCC 16 也不支持把常量求值期动态分配持久化，`std::define_static_array` 亦未提供。
+- 因此合法且推荐的直接写法就是上面的 `std::to_array(...)` 包装，或先声明 `OuiData` 再用 `make__map<OuiData>()`；两者都不需要外部生成器或 `#embed`。
+
 ## 构建与运行
 
 ```powershell
@@ -101,8 +126,9 @@ consteval auto make__map()   // 等价拼写：make_map()
     -> map<data_key_t<Data>, data_mapped_t<Data>, data_size_v<Data>, Hash, KeyEqual>;
 ```
 
-- `static_map::make__map<OuiData>()`（等价拼写 `static_map::make_map<OuiData>()`）：唯一需要的入口。
-- 可选自定义哈希/相等策略：`static_map::make__map<OuiData, MyHash, MyEqual>()` 或 `make_map<...>`。
+- `static_map::make__map<OuiData>()`（等价拼写 `static_map::make_map<OuiData>()`）：命名空间常量数据入口。
+- 直接内联数组重载：`static_map::make_map(std::array<std::pair<Key,T>, N>, Hash = {}, KeyEqual = {})`，以及 `make__map` 同名重载；支持显式 `Key/T`（`make_map<Key,T>(array)`）或全部由数组推导。
+- 可选自定义哈希/相等策略：`static_map::make__map<OuiData, MyHash, MyEqual>()`、`make_map<OuiData, MyHash, MyEqual>()`，或数组重载的 `(array, MyHash{}, MyEqual{})`。
 - `Data` 必须是 `std::array<std::pair<Key, T>, N>` 类型的命名空间作用域常量对象；`N`、`Key`、`T` 均从 `Data` 的声明类型推导。
 - 只能用于常量表达式（`consteval`）；生成的映射是 `inline constexpr` 常量。
 
@@ -246,7 +272,7 @@ tests/
 
 当前 `xmake run static_map_tests`：**4 个测试用例，2,617 项检查全部通过**。覆盖：
 
-- 用户示例原样用法：`OuiData` + `static_map::make__map<OuiData>()`（以及等价的 `make_map`），类型推导为 `static_map::map<int32_t, string_view, 4>`；`at` / `at_unchecked` / `find` / `contains` / `count` / 缺失键 / 迭代顺序与内容 / 输入顺序无关的逻辑相等；
+- 用户示例原样用法：`OuiData` + `static_map::make__map<OuiData>()`（以及等价的 `make_map`），类型推导为 `static_map::map<int32_t, string_view, 4>`；直接内联数组重载（显式 `Key/T`、全推导、临时数组、自定义 `Hash`）均有编译期断言；`at` / `at_unchecked` / `find` / `contains` / `count` / 缺失键 / 迭代顺序与内容 / 输入顺序无关的逻辑相等；
 - 空表、单元素、2 键、256 键（2 的幂规模，触发种子重试与不变量碰撞检测）全量验证；字符串键、枚举键、自定义键与自定义 `Hash` / `KeyEqual`；
 - 随机访问迭代器（`operator[]`、相减、`std::reverse_iterator`、`std::ranges::find_if`）与真实 `const pair<Key,T>&` 引用；
 - 编译期诊断：重复键抛 `std::invalid_argument`，恒定哈希导致种子耗尽抛 `std::runtime_error`；

@@ -80,6 +80,47 @@ inline constexpr auto OuiDataDifferent = std::to_array<std::pair<std::int32_t, s
 });
 static_assert(OuiMap != static_map::make_map<OuiDataDifferent>());
 
+// ---- direct inline data overloads (std::array argument, N deduced) ----
+
+inline constexpr auto DirectArrayData = std::to_array<std::pair<std::int32_t, std::string_view>>({
+    {0x000100u, "DIRECT A"},
+    {0x000101u, "DIRECT B"},
+    {0x000102u, "DIRECT C"},
+});
+
+// Explicit Key/T; N deduced from the std::array argument.
+inline constexpr auto DirectMapExplicit =
+    static_map::make_map<std::int32_t, std::string_view>(DirectArrayData);
+static_assert(DirectMapExplicit.size() == 3);
+static_assert(DirectMapExplicit.at(0x000100) == "DIRECT A");
+static_assert(DirectMapExplicit.at_unchecked(0x000102) == "DIRECT C");
+static_assert(!DirectMapExplicit.contains(0x000103));
+
+// No explicit template arguments; Key/T/N all deduced from the array.
+inline constexpr auto DirectMapDeduced = static_map::make_map(
+    std::to_array<std::pair<std::int32_t, std::string_view>>({
+        {0x000200u, "DEDUCED A"},
+        {0x000201u, "DEDUCED B"},
+    }));
+static_assert(DirectMapDeduced.size() == 2);
+static_assert(DirectMapDeduced.at(0x000201) == "DEDUCED B");
+
+// Inline temporary array with explicit Key/T.
+inline constexpr auto DirectMapTemporary = static_map::make_map<std::int32_t, std::string_view>(
+    std::to_array<std::pair<std::int32_t, std::string_view>>({
+        {0x000300u, "TEMP A"},
+        {0x000301u, "TEMP B"},
+    }));
+static_assert(DirectMapTemporary.size() == 2);
+static_assert(DirectMapTemporary.at(0x000300) == "TEMP A");
+
+inline constexpr auto DirectMapAlias = static_map::make__map(
+    std::to_array<std::pair<std::int32_t, std::string_view>>({
+        {0x000300u, "TEMP A"},
+        {0x000301u, "TEMP B"},
+    }));
+static_assert(DirectMapAlias == DirectMapTemporary);
+
 constexpr bool iteration_is_complete() {
     bool seen[4] = {};
     int count = 0;
@@ -206,6 +247,13 @@ struct custom_equal {
 inline constexpr auto CustomMapWithEqual =
     static_map::make_map<CustomData, custom_key_hash, custom_equal>();
 static_assert(CustomMapWithEqual.at(custom_key{11}) == 110);
+
+inline constexpr auto DirectCustomMap = static_map::make_map<custom_key, int>(
+    std::to_array<std::pair<custom_key, int>>({{custom_key{5}, 50}, {custom_key{6}, 60}}),
+    custom_key_hash{});
+static_assert(DirectCustomMap.size() == 2);
+static_assert(DirectCustomMap.at(custom_key{6}) == 60);
+static_assert(!DirectCustomMap.contains(custom_key{7}));
 
 // ---- compile-time diagnostics ----
 

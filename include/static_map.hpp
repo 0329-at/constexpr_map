@@ -675,4 +675,35 @@ consteval auto make__map()
     return make_map<Data, Hash, KeyEqual>();
 }
 
+// Direct inline-data overloads. N is deduced from the std::array argument:
+//
+//   inline constexpr auto M = static_map::make_map(
+//       std::to_array<std::pair<std::int32_t, std::string_view>>({
+//           {0x000000u, "XEROX CORPORATION"},
+//           ...
+//       }));
+//
+// or with explicit Key/T:
+//
+//   inline constexpr auto M =
+//       static_map::make_map<std::int32_t, std::string_view>(
+//           std::to_array<std::pair<std::int32_t, std::string_view>>({ ... }));
+template<class Key, class T, std::size_t N, class Hash = hash<Key>,
+         class KeyEqual = std::equal_to<Key>>
+consteval auto make_map(std::array<std::pair<Key, T>, N> entries, Hash hash_value = Hash(),
+                        KeyEqual equal_value = KeyEqual())
+    -> map<Key, T, N, Hash, KeyEqual> {
+    return map<Key, T, N, Hash, KeyEqual>(entries, std::move(hash_value),
+                                          std::move(equal_value));
+}
+
+template<class Key, class T, std::size_t N, class Hash = hash<Key>,
+         class KeyEqual = std::equal_to<Key>>
+consteval auto make__map(std::array<std::pair<Key, T>, N> entries, Hash hash_value = Hash(),
+                         KeyEqual equal_value = KeyEqual())
+    -> map<Key, T, N, Hash, KeyEqual> {
+    return map<Key, T, N, Hash, KeyEqual>(entries, std::move(hash_value),
+                                          std::move(equal_value));
+}
+
 }  // namespace static_map
