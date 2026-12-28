@@ -6,6 +6,7 @@
 //   #include "oui_data.hpp"      // inline constexpr auto OuiData = std::to_array<...>({...});
 //   #include <static_map.hpp>
 //   inline constexpr auto OuiMap = static_map::make__map<OuiData>();  // or make_map
+//   inline constexpr auto M = static_map::make_map<Key, T>({k0, v0}, {k1, v1});  // 1..16 pairs
 //
 // The map layout is generated entirely during constant evaluation and embedded as a constexpr
 // object. There is no runtime construction, no mutable interface and no second container type.
@@ -705,5 +706,114 @@ consteval auto make__map(std::array<std::pair<Key, T>, N> entries, Hash hash_val
     return map<Key, T, N, Hash, KeyEqual>(entries, std::move(hash_value),
                                           std::move(equal_value));
 }
+
+// Inline braced-pair overloads. A braced-init-list cannot deduce a template parameter pack, so
+// standard C++ cannot accept an arbitrary number of separate brace arguments in one function
+// template. These overloads cover 1 through 16 pairs; use the std::array form above for larger
+// tables:
+//
+//   inline constexpr auto M = static_map::make_map<std::int32_t, std::string_view>(
+//       {32, "xxx"}, {2, "x"});
+//
+// Custom policies are supplied as the trailing template arguments:
+//   static_map::make_map<Key, T, MyHash, MyEqual>({...}, {...});
+namespace detail {
+template<class Key, class T, std::size_t N, class Hash, class KeyEqual>
+consteval auto make_map_from_entries(std::array<std::pair<Key, T>, N> entries)
+    -> map<Key, T, N, Hash, KeyEqual> {
+    return map<Key, T, N, Hash, KeyEqual>(entries, Hash{}, KeyEqual{});
+}
+}  // namespace detail
+
+#define STATIC_MAP_DETAIL_DEFINE_PAIR_OVERLOAD(count, params, ...)                        \
+    template<class Key, class T, class Hash = hash<Key>,                                  \
+             class KeyEqual = std::equal_to<Key>>                                         \
+    consteval auto make_map params -> map<Key, T, count, Hash, KeyEqual> {                \
+        return detail::make_map_from_entries<Key, T, count, Hash, KeyEqual>(              \
+            std::array<std::pair<Key, T>, count>{{__VA_ARGS__}});                         \
+    }                                                                                     \
+    template<class Key, class T, class Hash = hash<Key>,                                  \
+             class KeyEqual = std::equal_to<Key>>                                         \
+    consteval auto make__map params -> map<Key, T, count, Hash, KeyEqual> {               \
+        return detail::make_map_from_entries<Key, T, count, Hash, KeyEqual>(              \
+            std::array<std::pair<Key, T>, count>{{__VA_ARGS__}});                         \
+    }
+
+STATIC_MAP_DETAIL_DEFINE_PAIR_OVERLOAD(
+    1, (std::pair<Key, T> p0), p0)
+STATIC_MAP_DETAIL_DEFINE_PAIR_OVERLOAD(
+    2, (std::pair<Key, T> p0, std::pair<Key, T> p1), p0, p1)
+STATIC_MAP_DETAIL_DEFINE_PAIR_OVERLOAD(
+    3, (std::pair<Key, T> p0, std::pair<Key, T> p1, std::pair<Key, T> p2), p0, p1, p2)
+STATIC_MAP_DETAIL_DEFINE_PAIR_OVERLOAD(
+    4, (std::pair<Key, T> p0, std::pair<Key, T> p1, std::pair<Key, T> p2,
+        std::pair<Key, T> p3), p0, p1, p2, p3)
+STATIC_MAP_DETAIL_DEFINE_PAIR_OVERLOAD(
+    5, (std::pair<Key, T> p0, std::pair<Key, T> p1, std::pair<Key, T> p2,
+        std::pair<Key, T> p3, std::pair<Key, T> p4), p0, p1, p2, p3, p4)
+STATIC_MAP_DETAIL_DEFINE_PAIR_OVERLOAD(
+    6, (std::pair<Key, T> p0, std::pair<Key, T> p1, std::pair<Key, T> p2,
+        std::pair<Key, T> p3, std::pair<Key, T> p4, std::pair<Key, T> p5), p0, p1, p2, p3, p4,
+    p5)
+STATIC_MAP_DETAIL_DEFINE_PAIR_OVERLOAD(
+    7, (std::pair<Key, T> p0, std::pair<Key, T> p1, std::pair<Key, T> p2,
+        std::pair<Key, T> p3, std::pair<Key, T> p4, std::pair<Key, T> p5,
+        std::pair<Key, T> p6), p0, p1, p2, p3, p4, p5, p6)
+STATIC_MAP_DETAIL_DEFINE_PAIR_OVERLOAD(
+    8, (std::pair<Key, T> p0, std::pair<Key, T> p1, std::pair<Key, T> p2,
+        std::pair<Key, T> p3, std::pair<Key, T> p4, std::pair<Key, T> p5,
+        std::pair<Key, T> p6, std::pair<Key, T> p7), p0, p1, p2, p3, p4, p5, p6, p7)
+STATIC_MAP_DETAIL_DEFINE_PAIR_OVERLOAD(
+    9, (std::pair<Key, T> p0, std::pair<Key, T> p1, std::pair<Key, T> p2,
+        std::pair<Key, T> p3, std::pair<Key, T> p4, std::pair<Key, T> p5,
+        std::pair<Key, T> p6, std::pair<Key, T> p7, std::pair<Key, T> p8), p0, p1, p2, p3, p4,
+    p5, p6, p7, p8)
+STATIC_MAP_DETAIL_DEFINE_PAIR_OVERLOAD(
+    10, (std::pair<Key, T> p0, std::pair<Key, T> p1, std::pair<Key, T> p2,
+         std::pair<Key, T> p3, std::pair<Key, T> p4, std::pair<Key, T> p5,
+         std::pair<Key, T> p6, std::pair<Key, T> p7, std::pair<Key, T> p8,
+         std::pair<Key, T> p9), p0, p1, p2, p3, p4, p5, p6, p7, p8, p9)
+STATIC_MAP_DETAIL_DEFINE_PAIR_OVERLOAD(
+    11, (std::pair<Key, T> p0, std::pair<Key, T> p1, std::pair<Key, T> p2,
+         std::pair<Key, T> p3, std::pair<Key, T> p4, std::pair<Key, T> p5,
+         std::pair<Key, T> p6, std::pair<Key, T> p7, std::pair<Key, T> p8,
+         std::pair<Key, T> p9, std::pair<Key, T> p10), p0, p1, p2, p3, p4, p5, p6, p7, p8, p9,
+    p10)
+STATIC_MAP_DETAIL_DEFINE_PAIR_OVERLOAD(
+    12, (std::pair<Key, T> p0, std::pair<Key, T> p1, std::pair<Key, T> p2,
+         std::pair<Key, T> p3, std::pair<Key, T> p4, std::pair<Key, T> p5,
+         std::pair<Key, T> p6, std::pair<Key, T> p7, std::pair<Key, T> p8,
+         std::pair<Key, T> p9, std::pair<Key, T> p10, std::pair<Key, T> p11), p0, p1, p2, p3, p4,
+    p5, p6, p7, p8, p9, p10, p11)
+STATIC_MAP_DETAIL_DEFINE_PAIR_OVERLOAD(
+    13, (std::pair<Key, T> p0, std::pair<Key, T> p1, std::pair<Key, T> p2,
+         std::pair<Key, T> p3, std::pair<Key, T> p4, std::pair<Key, T> p5,
+         std::pair<Key, T> p6, std::pair<Key, T> p7, std::pair<Key, T> p8,
+         std::pair<Key, T> p9, std::pair<Key, T> p10, std::pair<Key, T> p11,
+         std::pair<Key, T> p12), p0, p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12)
+STATIC_MAP_DETAIL_DEFINE_PAIR_OVERLOAD(
+    14, (std::pair<Key, T> p0, std::pair<Key, T> p1, std::pair<Key, T> p2,
+         std::pair<Key, T> p3, std::pair<Key, T> p4, std::pair<Key, T> p5,
+         std::pair<Key, T> p6, std::pair<Key, T> p7, std::pair<Key, T> p8,
+         std::pair<Key, T> p9, std::pair<Key, T> p10, std::pair<Key, T> p11,
+         std::pair<Key, T> p12, std::pair<Key, T> p13), p0, p1, p2, p3, p4, p5, p6, p7, p8, p9,
+    p10, p11, p12, p13)
+STATIC_MAP_DETAIL_DEFINE_PAIR_OVERLOAD(
+    15, (std::pair<Key, T> p0, std::pair<Key, T> p1, std::pair<Key, T> p2,
+         std::pair<Key, T> p3, std::pair<Key, T> p4, std::pair<Key, T> p5,
+         std::pair<Key, T> p6, std::pair<Key, T> p7, std::pair<Key, T> p8,
+         std::pair<Key, T> p9, std::pair<Key, T> p10, std::pair<Key, T> p11,
+         std::pair<Key, T> p12, std::pair<Key, T> p13, std::pair<Key, T> p14), p0, p1, p2, p3, p4,
+    p5, p6, p7, p8, p9, p10, p11, p12, p13, p14)
+STATIC_MAP_DETAIL_DEFINE_PAIR_OVERLOAD(
+    16, (std::pair<Key, T> p0, std::pair<Key, T> p1, std::pair<Key, T> p2,
+         std::pair<Key, T> p3, std::pair<Key, T> p4, std::pair<Key, T> p5,
+         std::pair<Key, T> p6, std::pair<Key, T> p7, std::pair<Key, T> p8,
+         std::pair<Key, T> p9, std::pair<Key, T> p10, std::pair<Key, T> p11,
+         std::pair<Key, T> p12, std::pair<Key, T> p13, std::pair<Key, T> p14,
+         std::pair<Key, T> p15), p0, p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p14,
+    p15)
+
+#undef STATIC_MAP_DETAIL_DEFINE_PAIR_OVERLOAD
 
 }  // namespace static_map
