@@ -5,7 +5,7 @@
 // Public API:
 //   #include "oui_data.hpp"      // inline constexpr auto OuiData = std::to_array<...>({...});
 //   #include <static_map.hpp>
-//   inline constexpr auto OuiMap = static_map::make__map<OuiData>();  // or make_map
+//   inline constexpr auto OuiMap = static_map::make_map(OuiData);
 //   inline constexpr auto M = static_map::make_map<Key, T>({{k0, v0}, {k1, v1}});
 //
 // The map layout is generated entirely during constant evaluation and embedded as a constexpr
@@ -84,33 +84,6 @@ constexpr std::uint64_t mix64(std::uint64_t value) noexcept {
     value ^= value >> 31;
     return value;
 }
-
-// Recognises the user data declaration:
-//   inline constexpr auto OuiData =
-//       std::to_array<std::pair<Key, T>>({ ... });
-// which has type std::array<std::pair<Key, T>, N>.
-template<class Data>
-struct data_traits;
-
-template<class Key, class T, std::size_t N>
-struct data_traits<std::array<std::pair<Key, T>, N>> {
-    using key_type = Key;
-    using mapped_type = T;
-    using value_type = std::pair<Key, T>;
-    static constexpr std::size_t size = N;
-};
-
-template<const auto& Data>
-using data_traits_t = data_traits<std::remove_cvref_t<decltype(Data)>>;
-
-template<const auto& Data>
-using data_key_t = typename data_traits_t<Data>::key_type;
-
-template<const auto& Data>
-using data_mapped_t = typename data_traits_t<Data>::mapped_type;
-
-template<const auto& Data>
-inline constexpr std::size_t data_size_v = data_traits_t<Data>::size;
 
 }  // namespace detail
 
@@ -518,8 +491,8 @@ public:
 
     using iterator = const_iterator;
 
-    // Prefer static_map::make_map<Data>(). This constructor accepts the same std::array data
-    // directly and is only usable during constant evaluation.
+    // Prefer the static_map::make_map factories. This constructor accepts the same std::array
+    // data directly and is only usable during constant evaluation.
     consteval explicit map(const std::array<value_type, N>& entries, Hash hash_value = Hash(),
                            KeyEqual equal_value = KeyEqual())
         : masks_{}, slots_{}, hash_(std::move(hash_value)), equal_(std::move(equal_value)),
@@ -649,52 +622,23 @@ public:
     }
 };
 
-// Creates the compile-time map from a namespace-scope constexpr variable:
+// Creates the compile-time map from a std::array or a single braced-init-list:
 //
 //   inline constexpr auto OuiData = std::to_array<std::pair<std::int32_t, std::string_view>>({
 //       {0x000000u, "XEROX CORPORATION"},
 //       ...
 //   });
-//   inline constexpr auto OuiMap = static_map::make_map<OuiData>();
+//   inline constexpr auto OuiMap = static_map::make_map(OuiData);
 //
-// Optional template arguments allow custom hash/equality policies:
-//   static_map::make_map<OuiData, MyHash, MyEqual>();
-template<const auto& Data, class Hash = hash<detail::data_key_t<Data>>,
-         class KeyEqual = std::equal_to<detail::data_key_t<Data>>>
-consteval auto make_map()
-    -> map<detail::data_key_t<Data>, detail::data_mapped_t<Data>, detail::data_size_v<Data>,
-           Hash, KeyEqual> {
-    return map<detail::data_key_t<Data>, detail::data_mapped_t<Data>,
-               detail::data_size_v<Data>, Hash, KeyEqual>(Data, Hash{}, KeyEqual{});
-}
-
-// Alias matching the make__map spelling used by some call sites; logically identical to
-// make_map.
-template<const auto& Data, class Hash = hash<detail::data_key_t<Data>>,
-         class KeyEqual = std::equal_to<detail::data_key_t<Data>>>
-consteval auto make__map()
-    -> map<detail::data_key_t<Data>, detail::data_mapped_t<Data>, detail::data_size_v<Data>,
-           Hash, KeyEqual> {
-    return make_map<Data, Hash, KeyEqual>();
-}
-
-// Direct inline-data overloads. N is deduced from the std::array argument; Hash and KeyEqual
-// follow the same <Key, T, Hash, KeyEqual> order as the other factories:
+//   inline constexpr auto Small = static_map::make_map<std::int32_t, std::string_view>(
+//       {{32, "xxx"}, {2, "x"}});
 //
-//   inline constexpr auto M = static_map::make_map(
-//       std::to_array<std::pair<std::int32_t, std::string_view>>({
-//           {0x000000u, "XEROX CORPORATION"},
-//           ...
-//       }));
+// Both overloads share the <Key, T, Hash, KeyEqual> template parameter order; N is always
+// deduced from the argument. Custom policies may be passed as template arguments or as
+// function arguments:
 //
-// or with explicit Key/T and optional policies:
-//
-//   inline constexpr auto M =
-//       static_map::make_map<std::int32_t, std::string_view>(
-//           std::to_array<std::pair<std::int32_t, std::string_view>>({ ... }));
-//   inline constexpr auto P =
-//       static_map::make_map<std::int32_t, std::string_view, MyHash, MyEqual>(
-//           std::to_array<std::pair<std::int32_t, std::string_view>>({ ... }));
+//   static_map::make_map<Key, T, MyHash, MyEqual>(entries);
+//   static_map::make_map<Key, T>(entries, MyHash{}, MyEqual{});
 template<class Key, class T, class Hash = hash<Key>, class KeyEqual = std::equal_to<Key>,
          std::size_t N>
 consteval auto make_map(std::array<std::pair<Key, T>, N> entries, Hash hash_value = Hash(),
@@ -704,41 +648,13 @@ consteval auto make_map(std::array<std::pair<Key, T>, N> entries, Hash hash_valu
                                           std::move(equal_value));
 }
 
-template<class Key, class T, class Hash = hash<Key>, class KeyEqual = std::equal_to<Key>,
-         std::size_t N>
-consteval auto make__map(std::array<std::pair<Key, T>, N> entries, Hash hash_value = Hash(),
-                         KeyEqual equal_value = KeyEqual())
-    -> map<Key, T, N, Hash, KeyEqual> {
-    return map<Key, T, N, Hash, KeyEqual>(entries, std::move(hash_value),
-                                          std::move(equal_value));
-}
-
-// Inline braced-list overload. A single braced-init-list argument is matched against an
-// array reference, so the standard element-wise deduction rule for P'[N] deduces N from the
-// number of pair elements without any fixed arity limit:
-//
-//   inline constexpr auto M = static_map::make_map<std::int32_t, std::string_view>(
-//       {{32, "xxx"}, {2, "x"}});
-//
-// Custom policies may be passed as trailing template arguments or arguments:
-//   static_map::make_map<Key, T, MyHash, MyEqual>({{...}, {...}});
-//   static_map::make_map<Key, T>({{...}, {...}}, MyHash{}, MyEqual{});
-//
-// N is deduced from the array reference; Hash and KeyEqual keep their
-// <Key, T, Hash, KeyEqual> positions, matching the std::array overload.
+// Braced-list overload. A single braced-init-list argument is matched against an array
+// reference, so the standard element-wise deduction rule for P'[N] deduces N from the number
+// of pair elements without any fixed arity limit.
 template<class Key, class T, class Hash = hash<Key>, class KeyEqual = std::equal_to<Key>,
          std::size_t N>
 consteval auto make_map(const std::pair<Key, T> (&entries)[N], Hash hash_value = Hash(),
                         KeyEqual equal_value = KeyEqual())
-    -> map<Key, T, N, Hash, KeyEqual> {
-    return map<Key, T, N, Hash, KeyEqual>(std::to_array(entries), std::move(hash_value),
-                                          std::move(equal_value));
-}
-
-template<class Key, class T, class Hash = hash<Key>, class KeyEqual = std::equal_to<Key>,
-         std::size_t N>
-consteval auto make__map(const std::pair<Key, T> (&entries)[N], Hash hash_value = Hash(),
-                         KeyEqual equal_value = KeyEqual())
     -> map<Key, T, N, Hash, KeyEqual> {
     return map<Key, T, N, Hash, KeyEqual>(std::to_array(entries), std::move(hash_value),
                                           std::move(equal_value));

@@ -8,11 +8,10 @@
 #include <static_map.hpp>
 #include "oui_data.hpp"
 
-inline constexpr auto OuiMap = static_map::make__map<OuiData>();
-// 等价拼写：static_map::make_map<OuiData>() 也可以。
+inline constexpr auto OuiMap = static_map::make_map(OuiData);
 ```
 
-要求编译器支持 C++26（`__cplusplus >= 202302L`）、`consteval`、引用类型的非类型模板参数以及常量求值中的 placement new / `std::construct_at`。当前在 **GCC 16.2.0 (MSYS2 UCRT64, Windows x86_64) + xmake 3.1.3** 上验证。
+要求编译器支持 C++26（`__cplusplus >= 202302L`）、`consteval` 以及常量求值中的 placement new / `std::construct_at`。当前在 **GCC 16.2.0 (MSYS2 UCRT64, Windows x86_64) + xmake 3.1.3** 上验证。
 
 ## 快速开始
 
@@ -41,7 +40,7 @@ inline constexpr auto OuiData = std::to_array<std::pair<std::int32_t, std::strin
 #include <static_map.hpp>
 #include "oui_data.hpp"
 
-inline constexpr auto OuiMap = static_map::make__map<OuiData>();
+inline constexpr auto OuiMap = static_map::make_map(OuiData);
 
 static_assert(OuiMap.size() == OuiData.size());
 static_assert(OuiMap.at(0x000000) == "XEROX CORPORATION");
@@ -55,7 +54,7 @@ int main() {
 }
 ```
 
-`OuiData` 的生成方式（CSV、注册表、构建脚本等）由用户自行决定；库只要求它是一个命名空间作用域、具有静态存储期的 `std::array<std::pair<Key, T>, N>` 常量对象，例如 `inline constexpr auto`。完整示例见 [src/oui_data.hpp](src/oui_data.hpp) 与 [src/main.cpp](src/main.cpp)。
+`OuiData` 的生成方式（CSV、注册表、构建脚本等）由用户自行决定；通常是一个命名空间作用域的 `std::array<std::pair<Key, T>, N>` 常量对象（例如 `inline constexpr auto`），也可以直接传入 `std::to_array(...)` 临时对象或花括号初始化列表。完整示例见 [src/oui_data.hpp](src/oui_data.hpp) 与 [src/main.cpp](src/main.cpp)。
 
 ### 直接内联数据（不经 `OuiData` 变量）
 
@@ -92,7 +91,7 @@ static_assert(!small.contains(3));
 ```
 
 - `Key` 和 `T` 由前两个显式模板参数给出；整个 `{{k0, v0}, {k1, v1}, ...}` 必须是一个花括号初始化列表实参。
-- 形参类型是 `const std::pair<Key, T> (&)[N]`：依据 `[temp.deduct.call]` 对 `P'[N]` 与单个非空初始化列表的逐元素推导规则，`N` 直接推导为 pair 的个数，不设固定 arity 上限（只受编译器数组大小与常量求值资源限制）。`make__map<Key, T>({{...}, {...}})` 是等价拼写。
+- 形参类型是 `const std::pair<Key, T> (&)[N]`：依据 `[temp.deduct.call]` 对 `P'[N]` 与单个非空初始化列表的逐元素推导规则，`N` 直接推导为 pair 的个数，不设固定 arity 上限（只受编译器数组大小与常量求值资源限制）。
 - 自定义策略可以通过后续模板参数给出，也可以作为函数实参传入：
   ```cpp
   inline constexpr auto custom1 = static_map::make_map<Key, T, MyHash, MyEqual>(
@@ -127,7 +126,7 @@ inline constexpr auto b = static_map::make_map<std::int32_t, std::string_view>(
     std::to_array<std::pair<std::int32_t, std::string_view>>({ ... }));
 ```
 
-旧的引用模板入口 `make__map<OuiData>()` / `make_map<OuiData>()` 继续保留；大规模数据推荐 `make_map(array)`，少量字面量推荐花括号初始化列表形式。
+工厂函数只有 `make_map` 一个名字：大规模数据使用数组入口 `make_map(array)`，少量字面量使用单个花括号初始化列表入口。
 
 ## 构建与运行
 
@@ -166,12 +165,6 @@ g++ -std=c++26 -O3 -fconstexpr-ops-limit=... -fconstexpr-loop-limit=... your_fil
 ### 工厂函数
 
 ```cpp
-template<const auto& Data,
-         class Hash = static_map::hash<data_key_t<Data>>,
-         class KeyEqual = std::equal_to<data_key_t<Data>>>
-consteval auto make__map()   // 等价拼写：make_map()
-    -> map<data_key_t<Data>, data_mapped_t<Data>, data_size_v<Data>, Hash, KeyEqual>;
-
 // 两个直接内联重载共享相同的 <Key, T, Hash, KeyEqual> 模板参数顺序，
 // N 始终由实参推导（函数模板允许推导参数位于默认参数之后）：
 template<class Key, class T, class Hash = static_map::hash<Key>,
@@ -187,12 +180,11 @@ consteval auto make_map(const std::pair<Key, T> (&entries)[N],
     -> map<Key, T, N, Hash, KeyEqual>;
 ```
 
-- `static_map::make__map<OuiData>()`（等价拼写 `static_map::make_map<OuiData>()`）：命名空间常量数据入口。
-- 直接内联数组重载：`static_map::make_map(std::array<std::pair<Key,T>, N>, Hash = {}, KeyEqual = {})`，以及 `make__map` 同名重载；支持显式 `Key/T` 和策略（`make_map<Key,T>(array)`、`make_map<Key,T,MyHash,MyEqual>(array)`）或全部由数组/实参推导。
-- 花括号初始化列表重载：`make_map<Key, T>({{k0, v0}, ...})` / `make__map<Key, T>({{k0, v0}, ...})`，整个初始化列表是单个实参，形参为 `const std::pair<Key, T> (&)[N]`；`N` 由列表元素个数推导，不设固定 arity 上限。
-- 两个直接内联重载统一使用 `<Key, T, Hash, KeyEqual>` 模板参数顺序，`N` 始终由数组或初始化列表推导，不作为显式模板参数提供（旧式 `make_map<Key, T, N>(array)` 不再支持）。
-- 可选自定义哈希/相等策略：`static_map::make__map<OuiData, MyHash, MyEqual>()`、`make_map<OuiData, MyHash, MyEqual>()`，直接重载的模板参数（`<Key, T, MyHash, MyEqual>(...)`）或函数实参（`(array, MyHash{}, MyEqual{})`、`({{...}}, MyHash{}, MyEqual{})`）。模板参数形式默认构造策略对象；需要传入有状态或不可默认构造的策略时，使用函数实参形式。
-- `Data` 必须是 `std::array<std::pair<Key, T>, N>` 类型的命名空间作用域常量对象；`N`、`Key`、`T` 均从 `Data` 的声明类型推导。
+- 数组重载：`static_map::make_map(std::array<std::pair<Key,T>, N>, Hash = {}, KeyEqual = {})`；支持显式 `Key/T` 和策略（`make_map<Key,T>(array)`、`make_map<Key,T,MyHash,MyEqual>(array)`）或全部由数组/实参推导。
+- 花括号初始化列表重载：`make_map<Key, T>({{k0, v0}, ...})`，整个初始化列表是单个实参，形参为 `const std::pair<Key, T> (&)[N]`；`N` 由列表元素个数推导，不设固定 arity 上限。
+- 两个直接重载统一使用 `<Key, T, Hash, KeyEqual>` 模板参数顺序，`N` 始终由数组或初始化列表推导，不作为显式模板参数提供。
+- 可选自定义哈希/相等策略：直接重载的模板参数（`<Key, T, MyHash, MyEqual>(...)`）或函数实参（`(array, MyHash{}, MyEqual{})`、`({{...}}, MyHash{}, MyEqual{})`）。模板参数形式默认构造策略对象；需要传入有状态或不可默认构造的策略时，使用函数实参形式。
+- 数组实参只需是常量求值期可用的 `std::array<std::pair<Key, T>, N>`（典型为命名空间 `inline constexpr` 变量或 `std::to_array(...)` 临时对象）；`N`、`Key`、`T` 均可由数组类型推导。
 - 只能用于常量表达式（`consteval`）；生成的映射是 `inline constexpr` 常量。
 
 ### 容器类型
@@ -217,7 +209,7 @@ class map;
 
 ### 对用户数据的要求与诊断
 
-- 引用模板入口和数组入口的 `Data` 必须是 `const std::array<std::pair<Key, T>, N>&` 可绑定的常量对象，且具有静态存储期（命名空间作用域 `inline constexpr` 或 `static constexpr` 均可）；花括号初始化列表入口要求显式给出 `Key/T`，且整个列表必须是单个花括号初始化列表实参；`N` 由列表元素个数推导。
+- 数组入口要求 `std::array<std::pair<Key, T>, N>` 类型的常量求值期实参；花括号初始化列表入口要求显式给出 `Key/T`，且整个列表必须是单个花括号初始化列表实参；两者的 `N` 都由实参推导。
 - `N` 必须小于 `UINT32_MAX`（实现使用 32 位下标、计数与掩码索引，并需要 `N + 1` 大小的计数数组）。
 - 键必须**唯一**；`Key` 与 `T` 需要可拷贝构造（构建器会把 `Data` 中的元素复制到最终槽位）。
 - `Hash` 需可 const 调用并返回可转换为 `std::uint64_t` 的值；`KeyEqual` 需可 const 调用并返回可转换为 `bool` 的值。`Key` 与 `T` 不要求可默认构造；策略对象是否需要默认构造取决于工厂形式（模板参数形式默认构造，直接重载可传入实例）。
@@ -335,9 +327,9 @@ tests/
   test_main.cpp
 ```
 
-当前 `xmake run static_map_tests`：**4 个测试用例，2,636 项检查全部通过**。覆盖：
+当前 `xmake run static_map_tests`：**4 个测试用例，2,633 项检查全部通过**。覆盖：
 
-- 用户示例原样用法：`OuiData` + `static_map::make__map<OuiData>()`（以及等价的 `make_map`），类型推导为 `static_map::map<int32_t, string_view, 4>`；直接内联数组重载（显式 `Key/T`、全推导、临时数组、统一策略模板参数、自定义 `Hash`）均有编译期断言；花括号初始化列表形式覆盖精确示例 `make_map<std::int32_t, std::string_view>({{32, "xxx"}, {2, "x"}})`、`make__map` 等价拼写、1 对与 20 对（超过原 16 对上限）、自定义 `Hash/KeyEqual`（模板参数与函数实参两种传法）；`at` / `at_unchecked` / `find` / `contains` / `count` / 缺失键 / 迭代顺序与内容 / 输入顺序无关的逻辑相等；
+- 用户示例原样用法：`OuiData` + `static_map::make_map(OuiData)`，类型推导为 `static_map::map<int32_t, string_view, 4>`；直接内联数组重载（显式 `Key/T`、全推导、临时数组、统一策略模板参数、自定义 `Hash`）均有编译期断言；花括号初始化列表形式覆盖精确示例 `make_map<std::int32_t, std::string_view>({{32, "xxx"}, {2, "x"}})`、1 对与 20 对（超过原 16 对上限）、自定义 `Hash/KeyEqual`（模板参数与函数实参两种传法）；`at` / `at_unchecked` / `find` / `contains` / `count` / 缺失键 / 迭代顺序与内容 / 输入顺序无关的逻辑相等；
 - 空表、单元素、2 键、256 键（2 的幂规模，触发种子重试与不变量碰撞检测）全量验证；字符串键、枚举键、自定义键、不可默认构造的键值类型、有状态 `Hash` / `KeyEqual`，以及默认 `Hash` / `KeyEqual`；
 - 随机访问迭代器（`operator[]`、`n + it`、相减、`<=>`、`std::reverse_iterator`、`std::ranges` 的 `size` / `empty` / `find_if`）与真实 `const pair<Key,T>&` 引用；
 - 编译期诊断：重复键抛 `std::invalid_argument`（数组入口与花括号初始化列表入口均覆盖），恒定哈希导致种子耗尽抛 `std::runtime_error`；
@@ -346,7 +338,7 @@ tests/
 
 额外验证：
 
-- 使用 `-D_GLIBCXX_DEBUG -D_GLIBCXX_DEBUG_PEDANTIC -D_GLIBCXX_ASSERTIONS` 编译并运行全部测试通过，无 libstdc++ 调试检查触发（检查数 2,636）。
+- 使用 `-D_GLIBCXX_DEBUG -D_GLIBCXX_DEBUG_PEDANTIC -D_GLIBCXX_ASSERTIONS` 编译并运行全部测试通过，无 libstdc++ 调试检查触发（检查数 2,633）。
 - 本机 MSYS2 工具链未安装 `libasan` / `libubsan`，因此未提供 ASan/UBSan 结果。
 - 演示程序读取 `src/oui_data.hpp` 并正确输出 OUI 键值。
 - 可选的 100k 目标已实际构建并运行（见性能部分）。

@@ -23,15 +23,8 @@ inline constexpr auto OuiData = std::to_array<std::pair<std::int32_t, std::strin
     {0x000003u, "XEROX CORPORATION"},
 });
 
-inline constexpr auto OuiMap = static_map::make__map<OuiData>();
-inline constexpr auto OuiMapViaMakeMap = static_map::make_map<OuiData>();
-static_assert(OuiMap == OuiMapViaMakeMap);
-
-// Unified array-call form: works for both generated-header variables and inline temporaries.
-inline constexpr auto OuiMapUnified = static_map::make_map(OuiData);
-static_assert(OuiMapUnified == OuiMap);
-inline constexpr auto OuiMapUnifiedAlias = static_map::make__map(OuiData);
-static_assert(OuiMapUnifiedAlias == OuiMap);
+// Array-call form: works for both generated-header variables and inline temporaries.
+inline constexpr auto OuiMap = static_map::make_map(OuiData);
 
 using oui_map_type = std::remove_cv_t<decltype(OuiMap)>;
 static_assert(std::same_as<oui_map_type,
@@ -75,7 +68,7 @@ inline constexpr auto OuiDataReordered = std::to_array<std::pair<std::int32_t, s
     {0x000000u, "XEROX CORPORATION"},
     {0x000002u, "XEROX CORPORATION"},
 });
-inline constexpr auto OuiMapReordered = static_map::make_map<OuiDataReordered>();
+inline constexpr auto OuiMapReordered = static_map::make_map(OuiDataReordered);
 static_assert(OuiMap == OuiMapReordered);
 
 inline constexpr auto OuiDataDifferent = std::to_array<std::pair<std::int32_t, std::string_view>>({
@@ -84,7 +77,7 @@ inline constexpr auto OuiDataDifferent = std::to_array<std::pair<std::int32_t, s
     {0x000002u, "XEROX CORPORATION"},
     {0x000003u, "CISCO SYSTEMS, INC."},
 });
-static_assert(OuiMap != static_map::make_map<OuiDataDifferent>());
+static_assert(OuiMap != static_map::make_map(OuiDataDifferent));
 
 // ---- direct inline data overloads (std::array argument, N deduced) ----
 
@@ -123,13 +116,6 @@ inline constexpr auto DirectMapTemporary = static_map::make_map<std::int32_t, st
 static_assert(DirectMapTemporary.size() == 2);
 static_assert(DirectMapTemporary.at(0x000300) == "TEMP A");
 
-inline constexpr auto DirectMapAlias = static_map::make__map(
-    std::to_array<std::pair<std::int32_t, std::string_view>>({
-        {0x000300u, "TEMP A"},
-        {0x000301u, "TEMP B"},
-    }));
-static_assert(DirectMapAlias == DirectMapTemporary);
-
 // ---- inline braced-list overloads (single initializer-list argument, no arity cap) ----
 
 inline constexpr auto BracedListMap = static_map::make_map<std::int32_t, std::string_view>(
@@ -144,10 +130,6 @@ static_assert(BracedListMap.at_unchecked(2) == "x");
 static_assert(BracedListMap.contains(32));
 static_assert(!BracedListMap.contains(3));
 static_assert(BracedListMap.find(2) != BracedListMap.end());
-
-inline constexpr auto BracedListAlias = static_map::make__map<std::int32_t, std::string_view>(
-    {{32, "xxx"}, {2, "x"}});
-static_assert(BracedListAlias == BracedListMap);
 
 inline constexpr auto BracedListSingle = static_map::make_map<int, int>({{7, 70}});
 static_assert(BracedListSingle.size() == 1);
@@ -228,9 +210,7 @@ static_assert(iterator_operations_work());
 // ---- empty / single / small tables ----
 
 inline constexpr std::array<std::pair<int, int>, 0> EmptyData{};
-inline constexpr auto EmptyMap = static_map::make_map<EmptyData>();
-inline constexpr auto EmptyMapUnified = static_map::make_map(EmptyData);
-static_assert(EmptyMapUnified == EmptyMap);
+inline constexpr auto EmptyMap = static_map::make_map(EmptyData);
 static_assert(std::ranges::size(EmptyMap) == 0);
 static_assert(std::ranges::empty(EmptyMap));
 static_assert(EmptyMap.empty());
@@ -239,10 +219,10 @@ static_assert(EmptyMap.table_size() == 0);
 static_assert(EmptyMap.begin() == EmptyMap.end());
 static_assert(!EmptyMap.contains(0));
 static_assert(EmptyMap.find(0) == EmptyMap.end());
-static_assert(EmptyMap == static_map::make_map<EmptyData>());
+static_assert(EmptyMap == static_map::make_map(EmptyData));
 
 inline constexpr std::array<std::pair<int, int>, 1> SingleData{{{7, 70}}};
-inline constexpr auto SingleMap = static_map::make_map<SingleData>();
+inline constexpr auto SingleMap = static_map::make_map(SingleData);
 static_assert(SingleMap.size() == 1);
 static_assert(SingleMap.at(7) == 70);
 static_assert(SingleMap.at_unchecked(7) == 70);
@@ -250,7 +230,7 @@ static_assert(!SingleMap.contains(8));
 static_assert(SingleMap.begin()->first == 7);
 
 inline constexpr std::array<std::pair<int, int>, 2> TwoData{{{1, 11}, {2, 22}}};
-inline constexpr auto TwoMap = static_map::make_map<TwoData>();
+inline constexpr auto TwoMap = static_map::make_map(TwoData);
 static_assert(TwoMap.size() == 2);
 static_assert(TwoMap.at(1) == 11 && TwoMap.at(2) == 22);
 static_assert(!TwoMap.contains(3));
@@ -259,7 +239,7 @@ static_assert(!TwoMap.contains(3));
 
 inline constexpr auto StringData = std::to_array<std::pair<std::string_view, int>>({
     {"alpha", 1}, {"beta", 2}, {"gamma", 3}, {"delta", 4}, {"epsilon", 5}});
-inline constexpr auto StringMap = static_map::make_map<StringData>();
+inline constexpr auto StringMap = static_map::make_map(StringData);
 static_assert(StringMap.size() == 5);
 static_assert(StringMap.at("alpha") == 1);
 static_assert(StringMap.at(std::string_view{"epsilon"}) == 5);
@@ -272,7 +252,7 @@ static_assert(StringMap.find("delta")->second == 4);
 enum class color : std::uint8_t { red = 1, green = 2, blue = 3 };
 inline constexpr std::array<std::pair<color, int>, 3> ColorData{{{color::red, 0xff0000},
     {color::green, 0x00ff00}, {color::blue, 0x0000ff}}};
-inline constexpr auto ColorMap = static_map::make_map<ColorData>();
+inline constexpr auto ColorMap = static_map::make_map(ColorData);
 static_assert(ColorMap.at(color::green) == 0x00ff00);
 static_assert(!ColorMap.contains(static_cast<color>(9)));
 
@@ -292,7 +272,7 @@ struct custom_key_hash {
 
 inline constexpr std::array<std::pair<custom_key, int>, 3> CustomData{{{custom_key{11}, 110},
     {custom_key{22}, 220}, {custom_key{33}, 330}}};
-inline constexpr auto CustomMap = static_map::make_map<CustomData, custom_key_hash>();
+inline constexpr auto CustomMap = static_map::make_map<custom_key, int, custom_key_hash>(CustomData);
 static_assert(CustomMap.at(custom_key{22}) == 220);
 static_assert(CustomMap.at_unchecked(custom_key{33}) == 330);
 static_assert(CustomMap.contains(custom_key{11}));
@@ -305,7 +285,7 @@ struct custom_equal {
 };
 
 inline constexpr auto CustomMapWithEqual =
-    static_map::make_map<CustomData, custom_key_hash, custom_equal>();
+    static_map::make_map<custom_key, int, custom_key_hash, custom_equal>(CustomData);
 static_assert(CustomMapWithEqual.at(custom_key{11}) == 110);
 
 inline constexpr auto DirectCustomMap = static_map::make_map<custom_key, int>(
@@ -327,12 +307,6 @@ inline constexpr auto DirectCustomBracedMapArgs =
         {{custom_key{5}, 50}, {custom_key{6}, 60}}, custom_key_hash{}, custom_equal{});
 static_assert(DirectCustomBracedMapArgs == DirectCustomBracedMap);
 
-inline constexpr auto CustomArrayByTemplate =
-    static_map::make_map<custom_key, int, custom_key_hash, custom_equal>(CustomData);
-static_assert(CustomArrayByTemplate.at(custom_key{22}) == 220);
-inline constexpr auto CustomArrayByTemplateAlias =
-    static_map::make__map<custom_key, int, custom_key_hash, custom_equal>(CustomData);
-static_assert(CustomArrayByTemplateAlias == CustomArrayByTemplate);
 
 // ---- non-default-constructible key/value and stateful policies ----
 
@@ -404,7 +378,7 @@ inline constexpr std::array<std::pair<int, int>, 3> DuplicateData{{{1, 10}, {2, 
 
 consteval bool rejects_duplicate_keys() {
     try {
-        auto bad = static_map::make_map<DuplicateData>();
+        auto bad = static_map::make_map(DuplicateData);
         return bad.size() == 0;
     } catch (const std::invalid_argument&) {
         return true;
@@ -432,7 +406,7 @@ inline constexpr std::array<std::pair<int, int>, 2> ConstantHashData{{{1, 10}, {
 
 consteval bool rejects_unplaceable_hash() {
     try {
-        auto bad = static_map::make_map<ConstantHashData, constant_hash>();
+        auto bad = static_map::make_map(ConstantHashData, constant_hash{});
         return bad.size() == 0;
     } catch (const std::runtime_error&) {
         return true;
@@ -460,7 +434,7 @@ consteval auto make_generated_data() {
 }
 
 inline constexpr auto GeneratedData = make_generated_data<256>();
-inline constexpr auto GeneratedMap = static_map::make_map<GeneratedData>();
+inline constexpr auto GeneratedMap = static_map::make_map(GeneratedData);
 static_assert(GeneratedMap.size() == 256);
 static_assert(GeneratedMap.table_size() == 256);
 static_assert(GeneratedMap.bucket_count() == 128);
@@ -523,7 +497,7 @@ TEST_CASE(static_map_runtime_oui_lookup_iteration_and_errors) {
     CHECK(it == OuiMap.begin() + 1);
 
     CHECK(OuiMap == OuiMapReordered);
-    CHECK(OuiMap != static_map::make_map<OuiDataDifferent>());
+    CHECK(OuiMap != static_map::make_map(OuiDataDifferent));
     CHECK_EQ(OuiMap.seed(), OuiMapReordered.seed());
     CHECK(OuiMap.hash_function()(3) == static_map::hash<std::int32_t>{}(3));
     CHECK(OuiMap.key_eq()(3, 3));
@@ -597,13 +571,10 @@ TEST_CASE(static_map_runtime_strings_enums_custom_and_small) {
     CHECK(BracedListMap.find(2) != BracedListMap.end());
     CHECK(!BracedListMap.contains(3));
     CHECK_THROWS_AS(BracedListMap.at(3), std::out_of_range);
-    CHECK(BracedListAlias == BracedListMap);
     CHECK_EQ(BracedListSingle.at(7), 70);
     CHECK_EQ(BracedListTwenty.size(), 20U);
     CHECK_EQ(BracedListTwenty.at(19), 119);
     CHECK_EQ(DirectCustomBracedMap.at(custom_key{5}), 50);
-    CHECK(EmptyMapUnified == EmptyMap);
-    CHECK_EQ(CustomArrayByTemplate.at(custom_key{22}), 220);
     CHECK_EQ(NoDefaultBraced.at(no_default_key{2}).value, 20);
     CHECK_EQ(NoDefaultArray.at(no_default_key{4}).value, 40);
     CHECK_EQ(StatefulBraced.at(2), 20);

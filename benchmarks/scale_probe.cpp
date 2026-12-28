@@ -41,7 +41,7 @@ consteval auto make_oui_like_data() {
 }
 
 inline constexpr auto ScaleData = make_oui_like_data();
-inline constexpr auto ScaleMap = static_map::make_map<ScaleData>();
+inline constexpr auto ScaleMap = static_map::make_map(ScaleData);
 static_assert(ScaleMap.size() == table_keys);
 static_assert(ScaleMap.contains(key_for(table_keys - 1)));
 static_assert(ScaleMap.at(key_for(12345)) == vendor_for(12345));

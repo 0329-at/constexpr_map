@@ -34,8 +34,8 @@ consteval auto make_oui_like_data() {
 inline constexpr auto data_1024 = make_oui_like_data<1024>();
 inline constexpr auto data_4096 = make_oui_like_data<4096>();
 
-inline constexpr auto map_1024 = static_map::make_map<data_1024>();
-inline constexpr auto map_4096 = static_map::make_map<data_4096>();
+inline constexpr auto map_1024 = static_map::make_map(data_1024);
+inline constexpr auto map_4096 = static_map::make_map(data_4096);
 
 std::uint64_t next_random(std::uint64_t& state) {
     state ^= state << 13;

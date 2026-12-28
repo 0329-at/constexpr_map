@@ -6,7 +6,7 @@
 #include "oui_data.hpp"
 
 // The whole API: one compile-time-only container, generated from user data.
-inline constexpr auto OuiMap = static_map::make__map<OuiData>();
+inline constexpr auto OuiMap = static_map::make_map(OuiData);
 
 static_assert(OuiMap.size() == OuiData.size());
 static_assert(OuiMap.table_size() == OuiData.size());
