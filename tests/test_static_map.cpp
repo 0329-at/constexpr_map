@@ -27,6 +27,12 @@ inline constexpr auto OuiMap = static_map::make__map<OuiData>();
 inline constexpr auto OuiMapViaMakeMap = static_map::make_map<OuiData>();
 static_assert(OuiMap == OuiMapViaMakeMap);
 
+// Unified array-call form: works for both generated-header variables and inline temporaries.
+inline constexpr auto OuiMapUnified = static_map::make_map(OuiData);
+static_assert(OuiMapUnified == OuiMap);
+inline constexpr auto OuiMapUnifiedAlias = static_map::make__map(OuiData);
+static_assert(OuiMapUnifiedAlias == OuiMap);
+
 using oui_map_type = std::remove_cv_t<decltype(OuiMap)>;
 static_assert(std::same_as<oui_map_type,
                            static_map::map<std::int32_t, std::string_view, 4>>);
@@ -91,6 +97,9 @@ inline constexpr auto DirectArrayData = std::to_array<std::pair<std::int32_t, st
 // Explicit Key/T; N deduced from the std::array argument.
 inline constexpr auto DirectMapExplicit =
     static_map::make_map<std::int32_t, std::string_view>(DirectArrayData);
+inline constexpr auto DirectMapExplicitUnified =
+    static_map::make_map<std::int32_t, std::string_view>(OuiData);
+static_assert(DirectMapExplicitUnified == OuiMap);
 static_assert(DirectMapExplicit.size() == 3);
 static_assert(DirectMapExplicit.at(0x000100) == "DIRECT A");
 static_assert(DirectMapExplicit.at_unchecked(0x000102) == "DIRECT C");

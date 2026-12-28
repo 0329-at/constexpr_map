@@ -82,6 +82,27 @@ inline constexpr auto direct_explicit =
 - 若把 `make_map` 作为函数，函数返回类型必须在声明时确定 `N`，而 `std::initializer_list` 的元素个数不是模板参数，无法从花括号列表推导返回类型；GCC 16 也不支持把常量求值期动态分配持久化，`std::define_static_array` 亦未提供。
 - 因此合法且推荐的直接写法就是上面的 `std::to_array(...)` 包装，或先声明 `OuiData` 再用 `make__map<OuiData>()`；两者都不需要外部生成器或 `#embed`。
 
+### 统一调用形式
+
+把“命名空间常量”和“直接内联数据”统一成 `std::array` 后，调用同一个数组重载即可：
+
+```cpp
+// 用户生成的头文件
+inline constexpr auto OuiData = std::to_array<std::pair<std::int32_t, std::string_view>>({ ... });
+inline constexpr auto OuiMap = static_map::make_map(OuiData);
+
+// 直接内联数据（无需先声明变量）
+inline constexpr auto direct = static_map::make_map(
+    std::to_array<std::pair<std::int32_t, std::string_view>>({ ... }));
+
+// 两者都可以显式指定 Key/T，N 仍由数组类型推导：
+inline constexpr auto a = static_map::make_map<std::int32_t, std::string_view>(OuiData);
+inline constexpr auto b = static_map::make_map<std::int32_t, std::string_view>(
+    std::to_array<std::pair<std::int32_t, std::string_view>>({ ... }));
+```
+
+旧的引用模板入口 `make__map<OuiData>()` / `make_map<OuiData>()` 继续保留；推荐的统一新写法是 `make_map(array)`。
+
 ## 构建与运行
 
 ```powershell
