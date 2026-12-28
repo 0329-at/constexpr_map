@@ -130,45 +130,46 @@ inline constexpr auto DirectMapAlias = static_map::make__map(
     }));
 static_assert(DirectMapAlias == DirectMapTemporary);
 
-// ---- inline braced-pair overloads (1..16 separate brace arguments) ----
+// ---- inline braced-list overloads (single initializer-list argument, no arity cap) ----
 
-inline constexpr auto PairListMap = static_map::make_map<std::int32_t, std::string_view>(
-    {32, "xxx"}, {2, "x"});
-using pair_list_map_type = std::remove_cv_t<decltype(PairListMap)>;
-static_assert(std::same_as<pair_list_map_type,
+inline constexpr auto BracedListMap = static_map::make_map<std::int32_t, std::string_view>(
+    {{32, "xxx"}, {2, "x"}});
+using braced_list_map_type = std::remove_cv_t<decltype(BracedListMap)>;
+static_assert(std::same_as<braced_list_map_type,
                            static_map::map<std::int32_t, std::string_view, 2>>);
-static_assert(PairListMap.size() == 2);
-static_assert(PairListMap.at(32) == "xxx");
-static_assert(PairListMap.at(2) == "x");
-static_assert(PairListMap.at_unchecked(2) == "x");
-static_assert(PairListMap.contains(32));
-static_assert(!PairListMap.contains(3));
-static_assert(PairListMap.find(2) != PairListMap.end());
+static_assert(BracedListMap.size() == 2);
+static_assert(BracedListMap.at(32) == "xxx");
+static_assert(BracedListMap.at(2) == "x");
+static_assert(BracedListMap.at_unchecked(2) == "x");
+static_assert(BracedListMap.contains(32));
+static_assert(!BracedListMap.contains(3));
+static_assert(BracedListMap.find(2) != BracedListMap.end());
 
-inline constexpr auto PairListAlias = static_map::make__map<std::int32_t, std::string_view>(
-    {32, "xxx"}, {2, "x"});
-static_assert(PairListAlias == PairListMap);
+inline constexpr auto BracedListAlias = static_map::make__map<std::int32_t, std::string_view>(
+    {{32, "xxx"}, {2, "x"}});
+static_assert(BracedListAlias == BracedListMap);
 
-inline constexpr auto PairListSingle = static_map::make_map<int, int>({7, 70});
-static_assert(PairListSingle.size() == 1);
-static_assert(PairListSingle.at(7) == 70);
-static_assert(!PairListSingle.contains(8));
+inline constexpr auto BracedListSingle = static_map::make_map<int, int>({{7, 70}});
+static_assert(BracedListSingle.size() == 1);
+static_assert(BracedListSingle.at(7) == 70);
+static_assert(!BracedListSingle.contains(8));
 
-inline constexpr auto PairListSixteen = static_map::make_map<int, int>(
-    {0, 100}, {1, 101}, {2, 102}, {3, 103}, {4, 104}, {5, 105}, {6, 106}, {7, 107},
-    {8, 108}, {9, 109}, {10, 110}, {11, 111}, {12, 112}, {13, 113}, {14, 114}, {15, 115});
-static_assert(PairListSixteen.size() == 16);
-constexpr bool pair_list_sixteen_is_complete() {
-    for (int key = 0; key < 16; ++key) {
-        if (PairListSixteen.at(key) != 100 + key ||
-            PairListSixteen.at_unchecked(key) != 100 + key || !PairListSixteen.contains(key) ||
-            PairListSixteen.count(key) != 1) {
+inline constexpr auto BracedListTwenty = static_map::make_map<int, int>(
+    {{0, 100}, {1, 101}, {2, 102}, {3, 103}, {4, 104}, {5, 105}, {6, 106}, {7, 107},
+     {8, 108}, {9, 109}, {10, 110}, {11, 111}, {12, 112}, {13, 113}, {14, 114},
+     {15, 115}, {16, 116}, {17, 117}, {18, 118}, {19, 119}});
+static_assert(BracedListTwenty.size() == 20);
+constexpr bool braced_list_twenty_is_complete() {
+    for (int key = 0; key < 20; ++key) {
+        if (BracedListTwenty.at(key) != 100 + key ||
+            BracedListTwenty.at_unchecked(key) != 100 + key ||
+            !BracedListTwenty.contains(key) || BracedListTwenty.count(key) != 1) {
             return false;
         }
     }
-    return !PairListSixteen.contains(16);
+    return !BracedListTwenty.contains(20);
 }
-static_assert(pair_list_sixteen_is_complete());
+static_assert(braced_list_twenty_is_complete());
 
 constexpr bool iteration_is_complete() {
     bool seen[4] = {};
@@ -304,12 +305,17 @@ static_assert(DirectCustomMap.size() == 2);
 static_assert(DirectCustomMap.at(custom_key{6}) == 60);
 static_assert(!DirectCustomMap.contains(custom_key{7}));
 
-inline constexpr auto DirectCustomPairMap =
+inline constexpr auto DirectCustomBracedMap =
     static_map::make_map<custom_key, int, custom_key_hash, custom_equal>(
-        {custom_key{5}, 50}, {custom_key{6}, 60});
-static_assert(DirectCustomPairMap.size() == 2);
-static_assert(DirectCustomPairMap.at(custom_key{6}) == 60);
-static_assert(!DirectCustomPairMap.contains(custom_key{7}));
+        {{custom_key{5}, 50}, {custom_key{6}, 60}});
+static_assert(DirectCustomBracedMap.size() == 2);
+static_assert(DirectCustomBracedMap.at(custom_key{6}) == 60);
+static_assert(!DirectCustomBracedMap.contains(custom_key{7}));
+
+inline constexpr auto DirectCustomBracedMapArgs =
+    static_map::make_map<custom_key, int>(
+        {{custom_key{5}, 50}, {custom_key{6}, 60}}, custom_key_hash{}, custom_equal{});
+static_assert(DirectCustomBracedMapArgs == DirectCustomBracedMap);
 
 // ---- compile-time diagnostics ----
 
@@ -327,7 +333,7 @@ static_assert(rejects_duplicate_keys());
 
 consteval bool rejects_duplicate_pair_keys() {
     try {
-        auto bad = static_map::make_map<int, int>({1, 10}, {1, 20});
+        auto bad = static_map::make_map<int, int>({{1, 10}, {1, 20}});
         return bad.size() == 0;
     } catch (const std::invalid_argument&) {
         return true;
@@ -504,17 +510,17 @@ TEST_CASE(static_map_runtime_strings_enums_custom_and_small) {
     CHECK_EQ(EmptyMap.find(1), EmptyMap.end());
     CHECK_THROWS_AS(EmptyMap.at(1), std::out_of_range);
 
-    CHECK_EQ(PairListMap.size(), 2U);
-    CHECK_EQ(PairListMap.at(32), std::string_view{"xxx"});
-    CHECK_EQ(PairListMap.at_unchecked(2), std::string_view{"x"});
-    CHECK(PairListMap.find(2) != PairListMap.end());
-    CHECK(!PairListMap.contains(3));
-    CHECK_THROWS_AS(PairListMap.at(3), std::out_of_range);
-    CHECK(PairListAlias == PairListMap);
-    CHECK_EQ(PairListSingle.at(7), 70);
-    CHECK_EQ(PairListSixteen.size(), 16U);
-    CHECK_EQ(PairListSixteen.at(15), 115);
-    CHECK_EQ(DirectCustomPairMap.at(custom_key{5}), 50);
+    CHECK_EQ(BracedListMap.size(), 2U);
+    CHECK_EQ(BracedListMap.at(32), std::string_view{"xxx"});
+    CHECK_EQ(BracedListMap.at_unchecked(2), std::string_view{"x"});
+    CHECK(BracedListMap.find(2) != BracedListMap.end());
+    CHECK(!BracedListMap.contains(3));
+    CHECK_THROWS_AS(BracedListMap.at(3), std::out_of_range);
+    CHECK(BracedListAlias == BracedListMap);
+    CHECK_EQ(BracedListSingle.at(7), 70);
+    CHECK_EQ(BracedListTwenty.size(), 20U);
+    CHECK_EQ(BracedListTwenty.at(19), 119);
+    CHECK_EQ(DirectCustomBracedMap.at(custom_key{5}), 50);
 }
 
 TEST_CASE(static_map_runtime_zero_allocation) {
