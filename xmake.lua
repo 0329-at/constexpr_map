@@ -31,7 +31,7 @@ target("static_map_benchmark")
     add_files("benchmarks/benchmark.cpp")
     -- The 1024- and 4096-entry maps in this translation unit build their layouts during
     -- constant evaluation and exceed GCC's default constexpr operation budget.
-    if is_plat("mingw") then
+    if is_plat("mingw") or (is_host("windows") and os.isdir("F:\\msys2\\ucrt64")) then
         add_cxflags("-fconstexpr-ops-limit=1000000000")
     end
 
@@ -43,7 +43,7 @@ target("static_map_scale")
     add_includedirs("include")
     add_defines("STATIC_MAP_SCALE_N=100000")
     add_files("benchmarks/scale_probe.cpp")
-    if is_plat("mingw") then
+    if is_plat("mingw") or (is_host("windows") and os.isdir("F:\\msys2\\ucrt64")) then
         add_cxflags("-fconstexpr-ops-limit=8000000000")
         add_cxflags("-fconstexpr-loop-limit=2000000")
     end
