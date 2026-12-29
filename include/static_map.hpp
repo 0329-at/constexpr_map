@@ -91,7 +91,8 @@ constexpr std::uint64_t mix64(std::uint64_t value) noexcept {
 //
 // Layout:
 //   - slots_: exactly N full value_type slots (no optional, no empty slot, no occupancy flag);
-//   - masks_: one 32-bit XOR mask per bucket, B = bit_ceil(ceil(N / 2)) buckets;
+//   - masks_: one 32-bit XOR mask per bucket; B is a power of two chosen so the directory
+//             load factor stays roughly in [1.5, 3) (see bucket_count_value);
 //   - seed_:   the primary hash seed selected during constant evaluation.
 //
 // Lookup:
@@ -116,8 +117,16 @@ public:
     using key_equal = KeyEqual;
 
     static constexpr size_type table_size_value = N;
-    static constexpr size_type bucket_count_value =
+    static constexpr size_type base_bucket_count_value =
         N == 0 ? 1 : std::bit_ceil(N / 2 + N % 2);
+    // Rounding to a power of two can leave the mask directory nearly twice as large as
+    // necessary just above a power-of-two N. In that case halve it, raising the bucket load
+    // from < 1.5 to < 3 while keeping the lookup path and construction strategy unchanged.
+    static constexpr size_type bucket_count_value =
+        (N != 0 && base_bucket_count_value > 1 &&
+         N < (base_bucket_count_value / 2) * 3)
+            ? base_bucket_count_value / 2
+            : base_bucket_count_value;
     static constexpr size_type max_attempts = 32;
     // An unlucky primary seed can make two keys in one bucket congruent modulo N for every
     // mask; the cap lets the builder abandon that seed quickly and retry the next one.

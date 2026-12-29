@@ -197,7 +197,7 @@ class map;
 
 - **不可变、不可拷贝、不可移动**：`map(const map&)` / `map(map&&)` / 赋值运算符全部删除；直接使用 `inline constexpr` 对象即可。
 - **类型**：`value_type = std::pair<Key, T>`，`reference = const value_type&`；`iterator = const_iterator`，是真正的随机访问迭代器（不是代理引用），满足 `std::random_access_iterator` 与 `std::ranges::random_access_range<const map>`。遍历顺序为哈希槽位顺序，不保证有序。
-- **容量 / 布局**：`static size()`、`max_size()`、`table_size()` 都返回 `N`，输出范围恰好是 `[0, N)`；`static bucket_count()` 返回 `B = bit_ceil(ceil(N/2))`（`N = 0` 时为 1）；`seed()` 返回编译期选中的 64 位种子。
+- **容量 / 布局**：`static size()`、`max_size()`、`table_size()` 都返回 `N`，输出范围恰好是 `[0, N)`；`static bucket_count()` 返回目录桶数 `B`：以 `bit_ceil(ceil(N/2))` 为基础，若该取整导致桶负载 `N/B < 1.5`（`N` 刚超过 2 的幂附近），则将 `B` 减半，使负载回到 `[2, 3)` 并让 mask 目录减半（`N = 0` 时为 1）；`seed()` 返回编译期选中的 64 位种子。
 - **查找**：
   - `find(key)`：返回 `const_iterator`，未找到返回 `end()`；
   - `contains(key)`、`count(key)`；
@@ -223,12 +223,13 @@ class map;
 ### 存储布局
 
 ```text
-masks_ : std::array<std::uint32_t, B>        // B = bit_ceil(ceil(N/2))
+masks_ : std::array<std::uint32_t, B>        // B 为 2 的幂，负载 N/B 约在 [1.5, 3)
 slots_ : std::array<slot, N>                // 恰好 N 个完整 pair<Key, T> 槽位
 seed_  : std::uint64_t
 ```
 
 - `slot` 是包含 `value_type` 与 `char dummy_` 的 union；构建完成后 N 个槽位全部激活，没有 `optional`、空槽或占用位。
+- 目录桶数 `B` 采用自适应取整：基础值为 `bit_ceil(ceil(N/2))`；若 `N/B < 1.5` 则将 `B` 减半，避免在 2 的幂附近浪费近一倍 mask 空间，同时保持查询路径完全不变（例如 `N = 4097` 时 `B = 2048`、`N = 65537` 时 `B = 32768`）。
 - 输出范围恰好是 `[0, N)`：哈希函数在键集上是双射，即集合上的最小完美哈希。
 - 内存为 `N × sizeof(std::pair<Key,T>) + B × 4` 字节再加少量元数据。对 OUI 的 `pair<int32_t, string_view>`（24 字节），N=1024 时对象为 **26,632 字节**（约 26 字节/元素）；对 `pair<int,int>` 约为 10 字节/元素。
 
@@ -327,10 +328,10 @@ tests/
   test_main.cpp
 ```
 
-当前 `xmake run static_map_tests`：**4 个测试用例，2,633 项检查全部通过**。覆盖：
+当前 `xmake run static_map_tests`：**4 个测试用例，2,636 项检查全部通过**。覆盖：
 
 - 用户示例原样用法：`OuiData` + `static_map::make_map(OuiData)`，类型推导为 `static_map::map<int32_t, string_view, 4>`；直接内联数组重载（显式 `Key/T`、全推导、临时数组、统一策略模板参数、自定义 `Hash`）均有编译期断言；花括号初始化列表形式覆盖精确示例 `make_map<std::int32_t, std::string_view>({{32, "xxx"}, {2, "x"}})`、1 对与 20 对（超过原 16 对上限）、自定义 `Hash/KeyEqual`（模板参数与函数实参两种传法）；`at` / `at_unchecked` / `find` / `contains` / `count` / 缺失键 / 迭代顺序与内容 / 输入顺序无关的逻辑相等；
-- 空表、单元素、2 键、256 键（2 的幂规模，触发种子重试与不变量碰撞检测）全量验证；字符串键、枚举键、自定义键、不可默认构造的键值类型、有状态 `Hash` / `KeyEqual`，以及默认 `Hash` / `KeyEqual`；
+- 空表、单元素、2 键、256 键（2 的幂规模，触发种子重试与不变量碰撞检测）全量验证；自适应目录桶数检查（`N = 4097` 时 `B = 2048`，以及 `65536 / 65537 / 98303 / 98304` 的桶数边界），并完整验证 4,097 键表的查找；字符串键、枚举键、自定义键、不可默认构造的键值类型、有状态 `Hash` / `KeyEqual`，以及默认 `Hash` / `KeyEqual`；
 - 随机访问迭代器（`operator[]`、`n + it`、相减、`<=>`、`std::reverse_iterator`、`std::ranges` 的 `size` / `empty` / `find_if`）与真实 `const pair<Key,T>&` 引用；
 - 编译期诊断：重复键抛 `std::invalid_argument`（数组入口与花括号初始化列表入口均覆盖），恒定哈希导致种子耗尽抛 `std::runtime_error`；
 - 零分配验证：替换全局 `operator new` 后，查找与遍历期间全局分配次数为 0；
@@ -338,7 +339,7 @@ tests/
 
 额外验证：
 
-- 使用 `-D_GLIBCXX_DEBUG -D_GLIBCXX_DEBUG_PEDANTIC -D_GLIBCXX_ASSERTIONS` 编译并运行全部测试通过，无 libstdc++ 调试检查触发（检查数 2,633）。
+- 使用 `-D_GLIBCXX_DEBUG -D_GLIBCXX_DEBUG_PEDANTIC -D_GLIBCXX_ASSERTIONS` 编译并运行全部测试通过，无 libstdc++ 调试检查触发（检查数 2,636）。
 - 本机 MSYS2 工具链未安装 `libasan` / `libubsan`，因此未提供 ASan/UBSan 结果。
 - 演示程序读取 `src/oui_data.hpp` 并正确输出 OUI 键值。
 - 可选的 100k 目标已实际构建并运行（见性能部分）。

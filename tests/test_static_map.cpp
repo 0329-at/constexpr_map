@@ -457,6 +457,29 @@ constexpr bool generated_table_is_complete() {
 }
 static_assert(generated_table_is_complete());
 
+// ---- adaptive mask directory for sizes just above powers of two ----
+
+static_assert(static_map::map<int, int, 65536>::bucket_count() == 32768);
+static_assert(static_map::map<int, int, 65537>::bucket_count() == 32768);
+static_assert(static_map::map<int, int, 98303>::bucket_count() == 32768);
+static_assert(static_map::map<int, int, 98304>::bucket_count() == 65536);
+
+consteval auto make_adaptive_data() {
+    std::array<std::pair<int, int>, 4097> entries{};
+    for (std::size_t index = 0; index < entries.size(); ++index) {
+        entries[index] = {static_cast<int>(index), static_cast<int>(index * 5 + 7)};
+    }
+    return entries;
+}
+inline constexpr auto AdaptiveData = make_adaptive_data();
+inline constexpr auto AdaptiveMap = static_map::make_map(AdaptiveData);
+static_assert(AdaptiveMap.size() == 4097);
+static_assert(AdaptiveMap.bucket_count() == 2048);
+static_assert(AdaptiveMap.at(0) == 7);
+static_assert(AdaptiveMap.at(4096) == 4096 * 5 + 7);
+static_assert(AdaptiveMap.contains(2048));
+static_assert(!AdaptiveMap.contains(-1));
+
 // ---- runtime tests ----
 
 TEST_CASE(static_map_runtime_oui_lookup_iteration_and_errors) {
@@ -520,6 +543,20 @@ TEST_CASE(static_map_runtime_generated_table) {
         CHECK(GeneratedMap.find(missing) == GeneratedMap.end());
         CHECK(!GeneratedMap.contains(missing));
     }
+
+    bool adaptive_ok = true;
+    for (std::size_t index = 0; index < 4097; ++index) {
+        const int key = static_cast<int>(index);
+        const int value = static_cast<int>(index * 5 + 7);
+        if (AdaptiveMap.at(key) != value || AdaptiveMap.at_unchecked(key) != value ||
+            !AdaptiveMap.contains(key)) {
+            adaptive_ok = false;
+            break;
+        }
+    }
+    CHECK(adaptive_ok);
+    CHECK_EQ(AdaptiveMap.bucket_count(), 2048U);
+    CHECK_EQ(AdaptiveMap.size(), 4097U);
 
     std::map<int, int> visited;
     for (const auto& [key, value] : GeneratedMap) {
