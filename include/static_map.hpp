@@ -44,7 +44,7 @@ namespace static_map {
 // Default pre-hash policy. Integral and enum keys use their value; std::string_view keys use
 // FNV-1a over their bytes. For any other key type, provide a custom Hash functor:
 //
-//   static_map::make_map<MyData, MyHash>()
+//   static_map::make_map<MyKey, MyValue, MyHash>(entries);
 //
 // A custom Hash must be constexpr-callable from a const object and return std::uint64_t.
 template<class Key>

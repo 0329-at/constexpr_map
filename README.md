@@ -1,8 +1,8 @@
 # static_map
 
-一个 **C++26、header-only、仅编译期** 的映射库。整个库只有一个容器类型 `static_map::map`，没有运行时容器、没有多套策略类型、没有 `#embed`，也不需要额外的生成工具链。
+一个 **C++26、header-only、仅编译期** 的静态映射库。整个库只有一个容器类型 `static_map::map`：没有运行时构造、没有动态分配、没有修改接口，也没有第二套容器或外部生成工具链。
 
-用户自己负责把大量数据生成成普通 C++ 头文件（例如 `oui_data.hpp`），库只做一件事：
+你把数据集写成普通的 C++ 常量数组（例如自己生成的 `oui_data.hpp`），`static_map` 在编译期完成去重、最小完美哈希布局搜索，并把最终布局嵌入 `constexpr` 对象：
 
 ```cpp
 #include <static_map.hpp>
@@ -11,11 +11,38 @@
 inline constexpr auto OuiMap = static_map::make_map(OuiData);
 ```
 
-要求编译器支持 C++26（`__cplusplus >= 202302L`）、`consteval` 以及常量求值中的 placement new / `std::construct_at`。当前在 **GCC 16.2.0 (MSYS2 UCRT64, Windows x86_64) + xmake 3.1.3** 上验证。
+少量字面量数据也可以直接写成一个花括号初始化列表：
+
+```cpp
+#include <static_map.hpp>
+#include <cstdint>
+#include <string_view>
+
+inline constexpr auto Small = static_map::make_map<std::int32_t, std::string_view>(
+    {{32, "xxx"}, {2, "x"}});
+
+static_assert(Small.size() == 2);
+static_assert(Small.at(32) == "xxx");
+static_assert(Small.at(2) == "x");
+```
+
+当前在 **GCC 16.2.0（MSYS2 UCRT64, Windows x86_64）+ xmake 3.1.3** 上验证；编译器需要支持 C++26、`consteval` 以及常量求值中的 placement new / `std::construct_at`。
+
+## 特性
+
+- **单一容器**：只有 `static_map::map`，不可变、不可拷贝、不可移动。
+- **最小完美哈希**：对象中恰好保存 `N` 个完整 `value_type` 槽位，没有空槽、`optional` 或占用位。
+- **编译期完成全部工作**：哈希种子选择、重复键检查、桶排序、mask 搜索和槽位构造都在 `consteval` 中完成。
+- **快速查询**：一次 64 位混合 + 两次依赖访存（mask 加载、槽位加载）+ 一次键比较；`at_unchecked` 在已知键存在时跳过键比较。
+- **随机访问迭代器**：`const_iterator` 返回真实 `const value_type&`，支持 `operator[]`、迭代器相减、`<=>`、`std::reverse_iterator` 和 `std::ranges`。
+- **可定制策略**：默认支持整数、枚举和 `std::string_view` 键；其他键可提供自定义 `Hash` / `KeyEqual`。
+- **零运行时分配**：对象本身和查找过程均不调用分配器。
 
 ## 快速开始
 
-用户生成的数据头文件（`oui_data.hpp`）：
+### 1. 批量数据：`make_map(OuiData)`
+
+用户数据通常长这样（`src/oui_data.hpp`）：
 
 ```cpp
 #pragma once
@@ -30,11 +57,12 @@ inline constexpr auto OuiData = std::to_array<std::pair<std::int32_t, std::strin
     {0x000001u, "XEROX CORPORATION"},
     {0x000002u, "XEROX CORPORATION"},
     {0x000003u, "XEROX CORPORATION"},
-    // ...
+    {0x00000Cu, "CISCO SYSTEMS, INC."},
+    {0x00000Eu, "FUJITSU LIMITED"},
+    {0x00000Fu, "NEXT, INC."},
+    {0x000010u, "SYTEK INC."},
 });
 ```
-
-使用：
 
 ```cpp
 #include <static_map.hpp>
@@ -44,129 +72,83 @@ inline constexpr auto OuiMap = static_map::make_map(OuiData);
 
 static_assert(OuiMap.size() == OuiData.size());
 static_assert(OuiMap.at(0x000000) == "XEROX CORPORATION");
-static_assert(OuiMap.at_unchecked(0x000003) == "XEROX CORPORATION");
-static_assert(OuiMap.contains(0x000002));
+static_assert(OuiMap.at_unchecked(0x00000C) == "CISCO SYSTEMS, INC.");
+static_assert(OuiMap.contains(0x00000F));
 static_assert(!OuiMap.contains(0x123456));
 
 int main() {
-    auto it = OuiMap.find(0x000001);
+    const auto it = OuiMap.find(0x000001);
     return it != OuiMap.end() ? 0 : 1;
 }
 ```
 
-`OuiData` 的生成方式（CSV、注册表、构建脚本等）由用户自行决定；通常是一个命名空间作用域的 `std::array<std::pair<Key, T>, N>` 常量对象（例如 `inline constexpr auto`），也可以直接传入 `std::to_array(...)` 临时对象或花括号初始化列表。完整示例见 [src/oui_data.hpp](src/oui_data.hpp) 与 [src/main.cpp](src/main.cpp)。
-
-### 直接内联数据（不经 `OuiData` 变量）
-
-也可以用 `std::to_array` 直接传入数据；`N` 从数组类型推导：
+`make_map(OuiData)` 会从 `std::array` 类型自动推导 `Key`、`T` 和 `N`。数据不必是命名空间变量：
 
 ```cpp
-inline constexpr auto direct = static_map::make_map(
+inline constexpr auto Direct = static_map::make_map(
     std::to_array<std::pair<std::int32_t, std::string_view>>({
         {0x000100u, "DIRECT A"},
         {0x000101u, "DIRECT B"},
     }));
 
-// 或显式写出 Key/T，N 仍由数组推导：
-inline constexpr auto direct_explicit =
-    static_map::make_map<std::int32_t, std::string_view>(
-        std::to_array<std::pair<std::int32_t, std::string_view>>({
-            {0x000200u, "EXPLICIT A"},
-            {0x000201u, "EXPLICIT B"},
-        }));
+inline constexpr auto DirectData = std::to_array<std::pair<std::int32_t, std::string_view>>({
+    {0x000200u, "EXPLICIT A"},
+    {0x000201u, "EXPLICIT B"},
+});
+
+inline constexpr auto Explicit =
+    static_map::make_map<std::int32_t, std::string_view>(DirectData);  // 显式 Key/T，N 仍自动推导
 ```
 
-### 花括号初始化列表（无固定 arity 上限）
+### 2. 少量数据：单个花括号初始化列表
 
-少量数据可以直接写成一个花括号初始化列表，不需要 `std::to_array`：
+整个 `{{k0, v0}, {k1, v1}, ...}` 是一个实参，不是多个独立实参；这使标准 `[temp.deduct.call]` 对 `P'[N]` 的逐元素推导规则可以推导出 `N`，因此没有固定 arity 上限：
 
 ```cpp
-inline constexpr auto small = static_map::make_map<std::int32_t, std::string_view>(
+inline constexpr auto Small = static_map::make_map<std::int32_t, std::string_view>(
     {{32, "xxx"}, {2, "x"}});
-
-static_assert(small.size() == 2);
-static_assert(small.at(32) == "xxx");
-static_assert(small.at(2) == "x");
-static_assert(!small.contains(3));
 ```
 
-- `Key` 和 `T` 由前两个显式模板参数给出；整个 `{{k0, v0}, {k1, v1}, ...}` 必须是一个花括号初始化列表实参。
-- 形参类型是 `const std::pair<Key, T> (&)[N]`：依据 `[temp.deduct.call]` 对 `P'[N]` 与单个非空初始化列表的逐元素推导规则，`N` 直接推导为 pair 的个数，不设固定 arity 上限（只受编译器数组大小与常量求值资源限制）。
-- 自定义策略可以通过后续模板参数给出，也可以作为函数实参传入：
-  ```cpp
-  inline constexpr auto custom1 = static_map::make_map<Key, T, MyHash, MyEqual>(
-      {{k0, v0}, {k1, v1}});
-  inline constexpr auto custom2 = static_map::make_map<Key, T>(
-      {{k0, v0}, {k1, v1}}, MyHash{}, MyEqual{});
-  ```
-- 注意：`make_map<Key, T>({32, "xxx"}, {2, "x"})`（多个独立花括号实参）与 `make_map<Key, T>({{32, "xxx"}, {2, "x"}})`（单个花括号初始化列表实参）语法不同；后者把整个列表作为一个实参交给数组引用形参，因此可以由标准规则推导出 `N`。
+- 必须显式给出 `Key` 和 `T`；
+- 必须使用单个外层花括号（`make_map<int, int>({1, 2}, {3, 4})` 不是合法调用）；
+- 空表请使用 `std::array<std::pair<Key, T>, 0>` 或 `std::to_array` 的空数组形式，不能写成 `make_map<Key, T>({})`。
 
-**关于 `static_map::make_map<std::int32_t, std::string_view> data{ ... };`：** 把 `make_map` 当作变量类型（类模板）仍然不可行：它需要 `<Key, T, N>` 三个模板参数，而 C++ 的 CTAD 不支持“显式给出前两个参数、再自动推导剩余 `N`”。函数调用形式请使用上面的花括号初始化列表写法或 `std::to_array(...)` 包装。
+### 3. 自定义 `Hash` / `KeyEqual`
 
-### 统一调用形式
-
-把“命名空间常量”和“直接内联数据”统一成 `std::array` 后，调用同一个数组重载即可；直接内联数据还支持单个花括号初始化列表：
+所有直接重载都采用 `<Key, T, Hash, KeyEqual>` 模板参数顺序，`N` 由实参推导：
 
 ```cpp
-// 用户生成的头文件
-inline constexpr auto OuiData = std::to_array<std::pair<std::int32_t, std::string_view>>({ ... });
-inline constexpr auto OuiMap = static_map::make_map(OuiData);
+struct stateful_hash {
+    int bias;
+    constexpr explicit stateful_hash(int b) : bias(b) {}
+    constexpr std::uint64_t operator()(int key) const noexcept {
+        return static_cast<std::uint64_t>(key + bias);
+    }
+};
 
-// 直接内联数组（无需先声明变量）
-inline constexpr auto direct = static_map::make_map(
-    std::to_array<std::pair<std::int32_t, std::string_view>>({ ... }));
+inline constexpr auto IntData = std::to_array<std::pair<int, int>>({{1, 10}, {2, 20}});
+inline constexpr auto Custom =
+    static_map::make_map<int, int>(IntData, stateful_hash{3});  // 实参形式：支持状态/不可默认构造策略
 
-// 少量内联数据：单个花括号初始化列表（无固定 arity 上限）
-inline constexpr auto small = static_map::make_map<std::int32_t, std::string_view>(
-    {{32, "xxx"}, {2, "x"}});
+struct simple_hash {
+    constexpr std::uint64_t operator()(int key) const noexcept {
+        return static_cast<std::uint64_t>(key) * 0x9e3779b97f4a7c15ULL;
+    }
+};
 
-// 数组形式也可以显式指定 Key/T，N 仍由数组类型推导：
-inline constexpr auto a = static_map::make_map<std::int32_t, std::string_view>(OuiData);
-inline constexpr auto b = static_map::make_map<std::int32_t, std::string_view>(
-    std::to_array<std::pair<std::int32_t, std::string_view>>({ ... }));
+inline constexpr auto CustomByTemplate =
+    static_map::make_map<int, int, simple_hash>(IntData);  // 模板形式：策略默认构造
 ```
 
-工厂函数只有 `make_map` 一个名字：大规模数据使用数组入口 `make_map(array)`，少量字面量使用单个花括号初始化列表入口。
-
-## 构建与运行
-
-```powershell
-xmake f -m release -y
-xmake -y
-
-xmake run static_map            # 读取 src/oui_data.hpp 的演示程序
-xmake run static_map_tests      # 编译期与运行时测试
-xmake run static_map_benchmark  # OUI 类型（pair<int32_t, string_view>）基准
-```
-
-可选的 100,000 键规模探测目标默认不参与构建，自带更大的 GCC 常量求值预算：
-
-```powershell
-xmake build static_map_scale
-xmake run static_map_scale
-```
-
-[xmake.lua](xmake.lua) 中的常量求值预算：
-
-| 目标 | `-fconstexpr-ops-limit` | `-fconstexpr-loop-limit` | 说明 |
-| --- | ---: | ---: | --- |
-| `static_map` / `static_map_tests` | 默认（33,554,432） | 默认 | 小中规模表在默认预算内编译 |
-| `static_map_benchmark` | 1,000,000,000 | 默认 | 同一翻译单元内构建 1024 与 4096 键的 OUI 类型表 |
-| `static_map_scale`（可选） | 8,000,000,000 | 2,000,000 | 100,000 键 `static_map`，约 1 分钟编译 |
-
-规模更大时直接提高 GCC 参数即可，不需要 #embed 或其他格式：
-
-```powershell
-g++ -std=c++26 -O3 -fconstexpr-ops-limit=... -fconstexpr-loop-limit=... your_file.cpp
-```
+- 模板参数形式会默认构造策略对象；
+- 函数实参形式可传入带状态或不可默认构造的 `Hash` / `KeyEqual` 实例；
+- 自定义键若未特化 `static_map::hash<Key>`，需要同时提供 `Hash`；`KeyEqual` 默认是 `std::equal_to<Key>`。
 
 ## API
 
 ### 工厂函数
 
 ```cpp
-// 两个直接内联重载共享相同的 <Key, T, Hash, KeyEqual> 模板参数顺序，
-// N 始终由实参推导（函数模板允许推导参数位于默认参数之后）：
 template<class Key, class T, class Hash = static_map::hash<Key>,
          class KeyEqual = std::equal_to<Key>, std::size_t N>
 consteval auto make_map(std::array<std::pair<Key, T>, N> entries,
@@ -180,12 +162,17 @@ consteval auto make_map(const std::pair<Key, T> (&entries)[N],
     -> map<Key, T, N, Hash, KeyEqual>;
 ```
 
-- 数组重载：`static_map::make_map(std::array<std::pair<Key,T>, N>, Hash = {}, KeyEqual = {})`；支持显式 `Key/T` 和策略（`make_map<Key,T>(array)`、`make_map<Key,T,MyHash,MyEqual>(array)`）或全部由数组/实参推导。
-- 花括号初始化列表重载：`make_map<Key, T>({{k0, v0}, ...})`，整个初始化列表是单个实参，形参为 `const std::pair<Key, T> (&)[N]`；`N` 由列表元素个数推导，不设固定 arity 上限。
-- 两个直接重载统一使用 `<Key, T, Hash, KeyEqual>` 模板参数顺序，`N` 始终由数组或初始化列表推导，不作为显式模板参数提供。
-- 可选自定义哈希/相等策略：直接重载的模板参数（`<Key, T, MyHash, MyEqual>(...)`）或函数实参（`(array, MyHash{}, MyEqual{})`、`({{...}}, MyHash{}, MyEqual{})`）。模板参数形式默认构造策略对象；需要传入有状态或不可默认构造的策略时，使用函数实参形式。
-- 数组实参只需是常量求值期可用的 `std::array<std::pair<Key, T>, N>`（典型为命名空间 `inline constexpr` 变量或 `std::to_array(...)` 临时对象）；`N`、`Key`、`T` 均可由数组类型推导。
-- 只能用于常量表达式（`consteval`）；生成的映射是 `inline constexpr` 常量。
+两个重载中 `Key` 和 `T` 可从数组类型推导，`Hash` / `KeyEqual` 可写为模板参数或函数实参，`N` 始终由实参推导，不能显式写成第三个模板参数。部分调用形式：
+
+```cpp
+make_map(OuiData);                                          // Key/T/N 全推导
+make_map<Key, T>(OuiData);                                  // 显式 Key/T，N 推导
+make_map<Key, T, MyHash, MyEqual>(OuiData);                 // 模板策略
+make_map(OuiData, MyHash{}, MyEqual{});                     // 函数实参策略
+make_map<Key, T>({{k0, v0}, {k1, v1}});                     // 花括号列表，N=2
+make_map<Key, T, MyHash, MyEqual>({{k0, v0}, {k1, v1}});    // 列表 + 模板策略
+make_map<Key, T>({{k0, v0}, {k1, v1}}, MyHash{}, MyEqual{});// 列表 + 实参策略
+```
 
 ### 容器类型
 
@@ -195,172 +182,175 @@ template<class Key, class T, std::size_t N, class Hash = static_map::hash<Key>,
 class map;
 ```
 
-- **不可变、不可拷贝、不可移动**：`map(const map&)` / `map(map&&)` / 赋值运算符全部删除；直接使用 `inline constexpr` 对象即可。
-- **类型**：`value_type = std::pair<Key, T>`，`reference = const value_type&`；`iterator = const_iterator`，是真正的随机访问迭代器（不是代理引用），满足 `std::random_access_iterator` 与 `std::ranges::random_access_range<const map>`。遍历顺序为哈希槽位顺序，不保证有序。
-- **容量 / 布局**：`static size()`、`max_size()`、`table_size()` 都返回 `N`，输出范围恰好是 `[0, N)`；`static bucket_count()` 返回目录桶数 `B`：以 `bit_ceil(ceil(N/2))` 为基础，若该取整导致桶负载 `N/B < 1.5`（`N` 刚超过 2 的幂附近），则将 `B` 减半，使负载回到 `[2, 3)` 并让 mask 目录减半（`N = 0` 时为 1）；`seed()` 返回编译期选中的 64 位种子。
+- **不可变**：拷贝/移动构造和赋值运算符全部删除；通过 `inline constexpr` 对象使用。
+- **类型别名**：`key_type`、`mapped_type`、`value_type = std::pair<Key, T>`、`size_type`、`difference_type`、`hasher`、`key_equal`、`iterator = const_iterator`。
+- **容量与目录**：
+  - `static size()` / `max_size()` / `table_size()` 均返回 `N`；
+  - `static empty()`：`N == 0`；
+  - `static bucket_count()`：返回 mask 目录桶数 `B`。基础值为 `bit_ceil(ceil(N/2))`；若 `N != 0 && base > 1 && N < (base / 2) * 3`（即 `N` 刚超过 2 的幂，基础取整使桶负载 `N/B < 1.5`），则 `B = base / 2`，使负载回到 `[2, 3)` 并把 mask 目录减半；`N = 0` 时 `B = 1`。例如 `4097 → 2048`、`65537 → 32768`、`98303 → 32768`、`98304 → 65536`、`100000 → 65536`。
+  - `seed()` 返回编译期选中的 64 位种子；`hash_function()` / `key_eq()` 返回策略对象副本。
 - **查找**：
   - `find(key)`：返回 `const_iterator`，未找到返回 `end()`；
-  - `contains(key)`、`count(key)`；
-  - `at(key)`：未找到抛 `std::out_of_range`；
-  - `at_unchecked(key)`：**前置条件：键一定存在**；跳过键比较，只保留两次表读取。
-- **迭代**：`begin` / `end` / `cbegin` / `cend`；`operator[]`、迭代器相减、`std::reverse_iterator` 与 `std::ranges` 算法均可使用。
-- **观察器 / 比较**：`hash_function()`、`key_eq()`、`seed()`；`==`（按逻辑键值比较，与输入顺序无关）。
-- **哈希策略**：默认 `static_map::hash<Key>` 支持整数、枚举与 `std::string_view`（按内容做 FNV-1a 64 位预哈希）。其他键类型提供 `constexpr std::uint64_t operator()(const Key&) const noexcept` 的自定义 `Hash`。
+  - `contains(key)`、`count(key)`（0 或 1）；
+  - `at(key)`：未找到抛 `std::out_of_range("static_map::map::at: key not found")`；
+  - `at_unchecked(key)`：**前置条件：键一定存在**；跳过键比较，仅做目录加载和槽位加载。键不存在时是未定义行为。
+- **迭代**：
+  - `begin` / `end` / `cbegin` / `cend`；随机访问 `const_iterator`；
+  - 满足 `std::random_access_iterator`、`std::ranges::random_access_range<const map>`；
+  - `operator*` / `operator->` 返回真实 `const value_type&` / `const value_type*`；
+  - 迭代顺序是哈希槽位顺序，不保证键有序。
+- **比较**：按逻辑键值比较的 `==`，与输入顺序无关；`!=` 由 C++20 比较重写规则自动提供。
 
-### 对用户数据的要求与诊断
+### 要求与编译期诊断
 
-- 数组入口要求 `std::array<std::pair<Key, T>, N>` 类型的常量求值期实参；花括号初始化列表入口要求显式给出 `Key/T`，且整个列表必须是单个花括号初始化列表实参；两者的 `N` 都由实参推导。
-- `N` 必须小于 `UINT32_MAX`（实现使用 32 位下标、计数与掩码索引，并需要 `N + 1` 大小的计数数组）。
-- 键必须**唯一**；`Key` 与 `T` 需要可拷贝构造（构建器会把 `Data` 中的元素复制到最终槽位）。
-- `Hash` 需可 const 调用并返回可转换为 `std::uint64_t` 的值；`KeyEqual` 需可 const 调用并返回可转换为 `bool` 的值。`Key` 与 `T` 不要求可默认构造；策略对象是否需要默认构造取决于工厂形式（模板参数形式默认构造，直接重载可传入实例）。
-- 重复键在编译期抛出 `std::invalid_argument`，消息为 `static_map: duplicate keys are not allowed`。
-- 32 个种子尝试全部失败时抛出 `std::runtime_error`（例如自定义 `Hash` 为恒定值，或两个不同键产生完全相同的 64 位预哈希）。
-- `Hash` 与 `KeyEqual` 对相等键的语义必须一致；重复键检测按 `Hash` 分桶进行，因此不一致的自定义 `Hash` 或预哈希碰撞会导致构建失败，需要更换哈希函数。
-- 两个异常路径都在测试中用 `consteval try/catch` 验证。
+- `N` 必须小于 `UINT32_MAX`（内部使用 32 位下标、计数和掩码）；
+- `Key` 与 `T` 需要可拷贝构造，**不要求**可默认构造；
+- 键必须唯一（按 `KeyEqual` 判定）；
+- `Hash` 必须可从 `const` 对象调用，并返回可转换为 `std::uint64_t` 的值；
+- `KeyEqual` 必须可从 `const` 对象调用，并返回可转换为 `bool` 的值；
+- 相等键必须产生相同的 `Hash` 值；
+- 重复键在编译期抛出 `std::invalid_argument`，消息为 `static_map: duplicate keys are not allowed`；
+- 32 个种子尝试内无法完成布局时抛出 `std::runtime_error`（常见于恒定哈希、两个不同键产生相同完整预哈希，或哈希质量很差）；
+- `static_map::hash<Key>` 内置支持整数、枚举和 `std::string_view`（FNV-1a 64 位）；其他键类型请特化哈希或传入自定义 `Hash`。
 
 ## 工作原理
 
 ### 存储布局
 
 ```text
-masks_ : std::array<std::uint32_t, B>        // B 为 2 的幂，负载 N/B 约在 [1.5, 3)
-slots_ : std::array<slot, N>                // 恰好 N 个完整 pair<Key, T> 槽位
-seed_  : std::uint64_t
+masks_ : std::array<std::uint32_t, B>   // B 为 2 的幂，桶负载 N/B 约在 [1.5, 3)
+slots_ : std::array<slot, N>           // 恰好 N 个完整 pair<Key, T> 槽位
+seed_  : std::uint64_t                 // 编译期选中的主哈希种子
+hash_  : Hash                          // [[no_unique_address]]
+equal_ : KeyEqual                      // [[no_unique_address]]
 ```
 
-- `slot` 是包含 `value_type` 与 `char dummy_` 的 union；构建完成后 N 个槽位全部激活，没有 `optional`、空槽或占用位。
-- 目录桶数 `B` 采用自适应取整：基础值为 `bit_ceil(ceil(N/2))`；若 `N/B < 1.5` 则将 `B` 减半，避免在 2 的幂附近浪费近一倍 mask 空间，同时保持查询路径完全不变（例如 `N = 4097` 时 `B = 2048`、`N = 65537` 时 `B = 32768`）。
-- 输出范围恰好是 `[0, N)`：哈希函数在键集上是双射，即集合上的最小完美哈希。
-- 内存为 `N × sizeof(std::pair<Key,T>) + B × 4` 字节再加少量元数据。对 OUI 的 `pair<int32_t, string_view>`（24 字节），N=1024 时对象为 **26,632 字节**（约 26 字节/元素）；对 `pair<int,int>` 约为 10 字节/元素。
+- `slot` 是包含 `value_type` 与 `char dummy_` 的 union；构建完成后 `N` 个槽位全部激活，析构时逐个销毁。
+- 没有空槽、`optional`、占用位或额外间接数组；键值直接存放在最终槽位中。
+- mask 目录的自适应规则只在 2 的幂附近生效，使目录不会因为取整到下一个 2 的幂而接近翻倍；查询公式和指令数不变。
+- 对 OUI 的 `pair<int32_t, string_view>`（24 B），`N = 1024` 时对象 26,632 B，`N = 4096` 时 106,504 B，`N = 100000` 时 2,662,152 B。
 
-### 编译期构建（全部在 `consteval` 中完成）
+### 编译期构造（`consteval`）
 
-1. 对每个键计算 64 位预哈希 `pre = Hash(key)`。
-2. 对每个候选种子 `seed`（最多 32 个）计算一次混合：
-   - `mixed = mix64(pre + seed)`；
-   - 桶下标 `bucket = low32(mixed) & (B - 1)`；
-   - 高 32 位 `h1 = high32(mixed)`。
-3. 统计桶大小，用计数分布把非空桶按大小降序排列（不调用 `std::sort`）。
-4. **单键桶直接落位**：任选空闲槽位 `slot`，令 `mask = h1 XOR slot`，则 `(h1 XOR mask) % N == slot`。
-5. **多键桶搜索 mask**：尝试最多 4096 个伪随机 32 位 mask，要求桶内键的 `(h1 XOR mask) % N` 互不相同且未被占用。
-6. **幂次规模的不变量碰撞检测**：当 `N` 是 2 的幂时，`(h1 XOR mask) % N` 只依赖 `h1` 的低 `log2(N)` 位；若同一桶内两个键在这些位相同，任何 mask 都无法分开，立即换下一个种子。
-7. **重复键检测**：在第一个种子的桶分组后按桶内两两比较 `KeyEqual`，发现重复立即抛 `std::invalid_argument`。
-8. 全部桶成功后，按最终 mask 把 `N` 个键值复制构造到对应槽位；32 个种子都失败抛 `std::runtime_error`。
+1. 计算每个键的 64 位预哈希 `Hash(key)`。
+2. 对最多 32 个候选种子 `seed`：计算 `mixed = mix64(prehash + seed)`；桶下标为低 32 位与 `B - 1` 相与，`h1 = high32(mixed)`。
+3. 用计数排序把键按桶分组，并按桶大小降序处理非空桶（不调用 `std::sort`）。
+4. **重复键检测**在第一个种子尝试的桶分组后完成：同桶内两两调用 `KeyEqual`，发现重复立即抛 `std::invalid_argument`。
+5. **幂次规模的不变量检测**：当 `N` 是 2 的幂时，`(h1 XOR mask) % N` 只取决于 `h1` 的低 `log2(N)` 位；同桶内若两个键在这些位相同则任何 mask 都无法分开，立即换下一个种子。
+6. **单键桶**直接落位：任选空闲槽位 `slot`，令 `mask = h1 XOR slot`，则 `(h1 XOR mask) % N == slot`。
+7. **多键桶**尝试最多 4,096 个伪随机 32 位 mask，要求桶内键映射到互不相同且未占用的槽位。
+8. 全部桶成功后，将 `N` 个键值复制构造到对应槽位；32 个种子都失败则抛 `std::runtime_error`。
 
 ### 运行时查找
 
 ```text
 mixed  = mix64(Hash(key) + seed_)
 bucket = low32(mixed) & (B - 1)
-mask   = masks_[bucket]                         // load 1
+mask   = masks_[bucket]                  // load 1
 slot   = (high32(mixed) XOR mask) % N
-entry  = slots_[slot]                           // load 2（恰好 N 个完整槽位）
+entry  = slots_[slot]                    // load 2（恰好 N 个完整槽位）
 found  = KeyEqual(entry.first, key)
 ```
 
-- 一次 64 位雪崩混合 + 两次依赖访存 + 一次键比较；`at_unchecked` 去掉键比较。
-- 负载因子为 1：所有槽位都被占用。未命中不能靠空槽提前结束，必须读键比较；键大概率存在的编译期常量表（OUI、协议码、枚举名、内建 ID 映射、配置表）最合适。
-- 迭代顺序是哈希槽位顺序；`begin()` 到 `end()` 是连续槽位数组上的随机访问迭代器。
+- 一次 64 位混合 + 两次依赖访存 + 一次键比较；`at_unchecked` 跳过键比较。
+- 负载因子为 1：所有槽位都被占用。未命中无法像开放寻址那样靠空槽提前退出，必须读取槽位并比较键；因此键比较是正确性的一部分。
+- 这种设计适合键集合在编译期已知、查询频繁且值较大的场景（如 OUI、协议码、枚举名、内建 ID 映射、配置表）。如果未命中占主导，普通 `unordered_map` 的空桶提前退出可能更有优势。
 
-### 编译期代价（本机实测）
+## 编译期成本
 
-环境：GCC 16.2.0 (MSYS2 UCRT64)、`-std=c++26 -O2`，单表翻译单元含头文件解析：
+环境：GCC 16.2.0（MSYS2 UCRT64）、`-std=c++26 -O2/-O3`。常量求值预算按整个翻译单元累计。
 
-| N | GCC 常量求值预算 | 编译时间 | 说明 |
-| ---: | --- | ---: | --- |
-| 1,024 | 默认 | 约 1 s 以内 | 首次种子即成功 |
-| 16,384 | `-fconstexpr-ops-limit=500000000` | 约 8.7 s | 首次种子即成功 |
-| 32,768 | `-fconstexpr-ops-limit=1500000000` | 约 21.7 s | 第 1 个种子因 2 的幂碰撞被快速拒绝，第 2 个成功 |
-| 100,000 | `-fconstexpr-ops-limit=8000000000 -fconstexpr-loop-limit=2000000` | 约 57 s | OUI 类型 100k 表；种子 0；对象 2,662,152 字节 |
-| 1,000,000 | 未直接实测 | 预计 10–20 分钟以上 | 预计需要数百亿级 ops 预算与更大的 loop 预算 |
+| 规模 | GCC 预算 | 实测/说明 |
+| ---: | --- | --- |
+| 1,024 键 | 默认 33,554,432 ops 以内 | 小表，通常 1 秒级 |
+| 4,096 键 | 基准目标设置 1,000,000,000 ops | `static_map_benchmark` 同时构建 1024 与 4096 键表 |
+| 100,000 键 | 8,000,000,000 ops + 2,000,000 loop | `static_map_scale` 实测约 54 秒；对象 2,662,152 B |
+| 1,000,000 键 | 未直接实测 | 预计需要更大的 ops/loop 预算和更长编译时间（分钟级） |
 
-- GCC 默认操作预算是 **33,554,432**，按整个翻译单元累计；基准目标设置 1B，100k 目标设置 8B ops + 2M loop。
-- 这是“编译期多算，运行时少算”的直接取舍：本库不引入 #embed 或外部代码生成，布局搜索完全在 `consteval` 中执行；100k 约 1 分钟可接受，1M 的纯常量求值尚未直接验证。
-- 编译期内存与时间会随键集、`Hash` 分布、种子尝试次数上升；可通过 `-fconstexpr-ops-limit=`、`-fconstexpr-loop-limit=`、`-fconstexpr-cache-depth=` 调节。
+- 手写 `g++` 时可用：
+
+```powershell
+g++ -std=c++26 -O3 -fconstexpr-ops-limit=... -fconstexpr-loop-limit=... your_file.cpp
+```
+
+- 构造时间会随键集、`Hash` 质量和种子尝试次数上升；可调 `-fconstexpr-ops-limit=`、`-fconstexpr-loop-limit=`、`-fconstexpr-cache-depth=`。
+- 该库的取舍是“编译期多算，运行时少算”：不引入 `#embed` 或外部生成器。
 
 ## 性能基准
 
-环境：Windows 10 x64、Intel i7-4700MQ（Haswell，2.4 GHz，L3 6 MB）、GCC 16.2.0 (MSYS2 UCRT64)、`-O3 -DNDEBUG -std=c++26`。数据类型为 OUI 风格的 `std::pair<std::int32_t, std::string_view>`；键为 `0..N-1`，值为四个厂商字符串之一；随机键、262,144 次查询、7 次取最好，并含预热。同一构建多次运行受 CPU 频率与机器噪声影响。
+环境：Windows 10 x64、Intel i7-4700MQ（Haswell，2.4 GHz，L3 6 MB）、GCC 16.2.0（MSYS2 UCRT64）、`-O3 -DNDEBUG -std=c++26`。数据类型为 OUI 风格的 `std::pair<std::int32_t, std::string_view>`；键为 `0..N-1`，值为四个厂商字符串之一；随机键、262,144 次查询、7 次取最好，并含预热。基准结果受 CPU 频率和机器噪声影响，以下为典型量级：
 
 | N | 容器 | 命中 ns/op | 未命中 ns/op |
 | ---: | --- | ---: | ---: |
-| 1,024 | `static_map::map` | **3.63** | **2.73** |
-| 1,024 | `static_map::at_unchecked` | **3.06** | — |
-| 1,024 | `std::unordered_map` | 10.30 | 9.07 |
-| 1,024 | `std::map` | 54.09 | 15.99 |
-| 4,096 | `static_map::map` | **3.98** | **2.72** |
-| 4,096 | `static_map::at_unchecked` | **3.29** | — |
-| 4,096 | `std::unordered_map` | 10.63 | 8.94 |
-| 4,096 | `std::map` | 76.13 | 19.93 |
+| 1,024 | `static_map::map` | 3.6–3.9 | 2.7 |
+| 1,024 | `static_map::at_unchecked` | 3.0–3.1 | — |
+| 1,024 | `std::unordered_map` | 10–12 | 9.0 |
+| 1,024 | `std::map` | 53–55 | 19–20 |
+| 4,096 | `static_map::map` | 3.9–4.1 | 2.7–2.8 |
+| 4,096 | `static_map::at_unchecked` | 3.3–3.4 | — |
+| 4,096 | `std::unordered_map` | 10.5–10.7 | 9.0–9.5 |
+| 4,096 | `std::map` | 76–79 | 19.9–20.4 |
+| 100,000 | `static_map::map` | 8.5–9.8 | 6.4–6.5 |
+| 100,000 | `static_map::at_unchecked` | 7.5–8.7 | — |
+| 100,000 | `std::unordered_map` | 37–45 | 8.8–9.5 |
+| 100,000 | `std::map` | 247–294 | 240–295 |
 
-100,000 键探测（`xmake run static_map_scale`，纯 `consteval` 构建，数据类型 `pair<int32_t, string_view>`）：
+- `static_map` 的命中延迟主要来自一次 64 位混合和两次依赖访存；小表全部驻留缓存时约 3.6–4.1 ns，100k 表受 L3/DRAM 影响约 8.5–9.8 ns。
+- OUI 类型每元素 24 字节（`string_view` 16 字节 + key 4 字节 + 填充），对象约 26 字节/元素；`100,000` 键对象为 2,662,152 B。
+- 基准源码：[benchmarks/benchmark.cpp](benchmarks/benchmark.cpp)、[benchmarks/scale_probe.cpp](benchmarks/scale_probe.cpp)。
 
-| 容器 | 命中 ns/op | 未命中 ns/op |
-| --- | ---: | ---: |
-| `static_map::map` | **8.49** | **6.49** |
-| `static_map::at_unchecked` | **7.50** | — |
-| `std::unordered_map` | 37.19 | 8.78 |
-| `std::map` | 247.43 | 240.71 |
+## 构建与测试
 
-编译耗时约 **56–57 s**；对象大小 `sizeof(static_map::map) = 2,662,152` 字节（约 **26.62 字节/元素**；`bucket_count = 65536`，`table_size = 100000`）。这是纯 `consteval` 构建的 100k OUI 风格表实测。
+```powershell
+xmake f -m release -y
+xmake -y
 
-对象大小（实测，OUI 类型 `pair<int32_t, string_view>`）：
+xmake run static_map            # 演示程序（src/oui_data.hpp）
+xmake run static_map_tests      # 编译期与运行时测试
+xmake run static_map_benchmark  # 1024 / 4096 键基准
 
-- `N = 1,024`：26,632 字节（约 26.0 字节/元素；`bucket_count = 512`）。
-- `N = 4,096`：106,504 字节（约 26.0 字节/元素；`bucket_count = 2048`）。
-- `N = 100,000`：2,662,152 字节（约 26.62 字节/元素；`bucket_count = 65536`）。
-
-结果解读：
-
-- `static_map` 在 1k–4k 键上命中约 3.6–4.0 ns、`at_unchecked` 约 3.1–3.3 ns，约为同机 `std::unordered_map` 的 2.7–3 倍速度，远快于 `std::map` 的 54–76 ns；100k 键时命中约 8.5 ns（`at_unchecked` 约 7.5 ns、未命中约 6.5 ns），同机 `unordered_map` 命中约 37 ns、`std::map` 约 247 ns。
-- 小表 1024 的绝对值偶尔高于 4096，属于 CPU 频率/缓存状态噪声；两个规模都处于“两次依赖访存”的量级。
-- OUI 类型每元素 24 字节（`string_view` 16 字节 + key 4 字节 + 填充），所以对象约为 26 字节/元素；key 哈希只读取 32 位键，不读取 value 字符串内容。
-- 未命中路径需要读槽位并比较键，1k–4k 时约 2.7 ns；对于未命中占主导的负载，`std::unordered_map` 的空桶提前退出可能更有优势。
-- 这些数字只代表本机、本编译器与这组数据；基准源码见 [benchmarks/benchmark.cpp](benchmarks/benchmark.cpp) 和 [benchmarks/scale_probe.cpp](benchmarks/scale_probe.cpp)。
-
-## 测试与验证
-
+xmake build static_map_scale    # 可选 100k 目标（默认不构建）
+xmake run static_map_scale
 ```
-tests/
-  test_static_map.cpp  编译期 static_assert 与运行时用例
-  test_framework.hpp   轻量测试框架
-  new_counter.cpp      替换全局 operator new / delete 以统计分配次数
-  test_main.cpp
-```
+
+[xmake.lua](xmake.lua) 会在本地存在 `F:\msys2\ucrt64` 时使用 MSYS2 MinGW 工具链，并为基准/规模目标设置 GCC 常量求值预算；其他环境走 xmake 默认工具链检测。
 
 当前 `xmake run static_map_tests`：**4 个测试用例，2,636 项检查全部通过**。覆盖：
 
-- 用户示例原样用法：`OuiData` + `static_map::make_map(OuiData)`，类型推导为 `static_map::map<int32_t, string_view, 4>`；直接内联数组重载（显式 `Key/T`、全推导、临时数组、统一策略模板参数、自定义 `Hash`）均有编译期断言；花括号初始化列表形式覆盖精确示例 `make_map<std::int32_t, std::string_view>({{32, "xxx"}, {2, "x"}})`、1 对与 20 对（超过原 16 对上限）、自定义 `Hash/KeyEqual`（模板参数与函数实参两种传法）；`at` / `at_unchecked` / `find` / `contains` / `count` / 缺失键 / 迭代顺序与内容 / 输入顺序无关的逻辑相等；
-- 空表、单元素、2 键、256 键（2 的幂规模，触发种子重试与不变量碰撞检测）全量验证；自适应目录桶数检查（`N = 4097` 时 `B = 2048`，以及 `65536 / 65537 / 98303 / 98304` 的桶数边界），并完整验证 4,097 键表的查找；字符串键、枚举键、自定义键、不可默认构造的键值类型、有状态 `Hash` / `KeyEqual`，以及默认 `Hash` / `KeyEqual`；
-- 随机访问迭代器（`operator[]`、`n + it`、相减、`<=>`、`std::reverse_iterator`、`std::ranges` 的 `size` / `empty` / `find_if`）与真实 `const pair<Key,T>&` 引用；
-- 编译期诊断：重复键抛 `std::invalid_argument`（数组入口与花括号初始化列表入口均覆盖），恒定哈希导致种子耗尽抛 `std::runtime_error`；
-- 零分配验证：替换全局 `operator new` 后，查找与遍历期间全局分配次数为 0；
-- 不可拷贝、不可移动、不可赋值的类型特征检查。
+- `OuiData` 的 `make_map(OuiData)` 自动推导、直接数组显式/隐式 Key/T、临时 `std::to_array`、统一策略模板/实参、`make_map<Key, T>({{...}})` 单列表；
+- 空表、单元素、2 键、256 键（2 的幂规模）、4,097 键自适应目录表；字符串键、枚举键、自定义键、不可默认构造的键值类型、有状态 `Hash` / `KeyEqual`；
+- 自适应桶数边界断言（`65536 / 65537 / 98303 / 98304` → `32768 / 32768 / 32768 / 65536`）；
+- 随机访问迭代器、`n + it`、`<=>`、`std::reverse_iterator`、`std::ranges::size/empty/find_if`；
+- 编译期诊断：重复键抛 `std::invalid_argument`，恒定哈希导致种子耗尽抛 `std::runtime_error`；
+- 零分配验证：替换全局 `operator new` 后查找与遍历期间分配次数为 0；
+- 类型特征：不可拷贝、不可移动、不可赋值。
 
 额外验证：
 
-- 使用 `-D_GLIBCXX_DEBUG -D_GLIBCXX_DEBUG_PEDANTIC -D_GLIBCXX_ASSERTIONS` 编译并运行全部测试通过，无 libstdc++ 调试检查触发（检查数 2,636）。
-- 本机 MSYS2 工具链未安装 `libasan` / `libubsan`，因此未提供 ASan/UBSan 结果。
-- 演示程序读取 `src/oui_data.hpp` 并正确输出 OUI 键值。
-- 可选的 100k 目标已实际构建并运行（见性能部分）。
-- 1,000,000 键的纯 `consteval` 构建**未直接验证**；仅给出基于 100k 实测的估算，不应当作已验证结论。
+- 使用 `-D_GLIBCXX_DEBUG -D_GLIBCXX_DEBUG_PEDANTIC -D_GLIBCXX_ASSERTIONS` 编译并运行全部测试通过（2,636 项检查）；
+- 本机 MSYS2 工具链未安装 `libasan` / `libubsan`，因此未提供 ASan/UBSan 结果；
+- 演示程序读取 `src/oui_data.hpp` 并正确输出 OUI 键值；
+- 可选的 100k 目标已实际构建并运行（约 54 秒编译）；
+- 1,000,000 键的纯 `consteval` 构建**未直接验证**，仅给出基于 100k 实测的估算；
+- 未在 Clang、MSVC、Linux、macOS 或 32 位目标上实测。
 
-## 限制与兼容性
+## 限制与设计取舍
 
-- 仅一个容器、仅编译期构造；不提供运行时动态映射、有序查找、修改、节点句柄、`extract` / `merge` 或任何基准/回退容器。
-- 仅使用 C++26 标准库，无第三方依赖；没有模块接口，没有 #embed，不关心用户如何生成数据头文件。
-- 在 GCC 16.2.0 / Windows x86_64 上验证；未在 Clang、MSVC、Linux 或 macOS 验证。`N` 的上限为 `UINT32_MAX - 1`，内部 32 位索引相关的尺寸计算已避免 `N + 1` / `N + 63` 溢出，但未在 32 位目标上实测。
-- 数组入口的 `Data` 必须是 `std::array<std::pair<Key, T>, N>`，键唯一且可拷贝构造；花括号入口必须写成单个外层花括号列表 `make_map<Key, T>({{...}, {...}})`，不支持 `make_map<Key, T>({...}, {...})` 的多个独立花括号实参形式。不提供自动去重、排序输入，也不支持把 `std::initializer_list` 作为单个命名参数传入（其长度不进入类型，无法确定返回的 `N`；本库通过数组引用形参与单个初始化列表推导 `N`）。
-- 表为满负载：成员查询必须读键比较；`at_unchecked` 在键不存在时是未定义行为。未命中占主导时考虑其他结构或在外部加过滤。
+- 仅一个容器、仅编译期构造；不提供运行时动态映射、有序查找、修改、节点句柄、`extract`/`merge` 或后备容器。
+- 仅使用 C++26 标准库，无第三方依赖；没有模块接口、没有 `#embed`，不关心数据头如何生成。
+- 直接数组入口要求 `std::array<std::pair<Key, T>, N>`；花括号列表入口要求单个外层花括号列表，不能传多个独立花括号实参，不能为空列表。
+- 不提供自动去重或排序输入；重复键直接编译错误。
+- 表为满负载：成员查询必须读取槽位并比较键；`at_unchecked` 在键不存在时是未定义行为；未命中占主导时请考虑其他结构或在外部加过滤。
 - 迭代为哈希槽位顺序，不保证键顺序。
-- 当 `N` 是 2 的幂时，构建器可能需要多次种子尝试；在 32 次内失败会抛 `std::runtime_error`。32 位 mask 搜索、自定义哈希质量与编译预算均会影响构建成功率和编译时间。
-- 大规模表需要提高 GCC 的 `-fconstexpr-ops-limit` / `-fconstexpr-loop-limit`，并接受分钟级（100k）到更长（1M，未验证）的编译时间与编译器内存开销。
+- 当 `N` 是 2 的幂时构建器可能需要多次种子尝试；32 次内失败抛 `std::runtime_error`。
+- 目录采用 32 位 mask，换来最简的两次访存查找和编译器友好的 `% N`；在极大表和极限缓存压力下，目录仍比理论最紧凑的 MPHF（约 2–3 bits/key）大，但紧凑方案需要更复杂的查询算术，需按目标负载实测后再权衡。
+- `N` 必须小于 `UINT32_MAX`；尺寸/下标计算避免了 `N + 1` / `N + 63` 溢出，但 32 位目标未实测；大规模表需要提高 GCC 常量求值预算并接受分钟级编译时间。
 
 ## 参考资料
 
-- *Modern Minimal Perfect Hashing: A Survey* — <https://arxiv.org/abs/2506.06536>（HTML: <https://arxiv.org/html/2506.06536v3>）
-- *PTHash: Revisiting FCH Minimal Perfect Hashing* — <https://arxiv.org/html/2104.10402v1>
+- *Modern Minimal Perfect Hashing: A Survey* — <https://arxiv.org/abs/2506.06536>
+- *PTHash: Revisiting FCH Minimal Perfect Hashing* — <https://arxiv.org/abs/2104.10402>
 - *PHast — Perfect Hashing made fast* — <https://arxiv.org/abs/2504.17918>
-- *PtrHash: Minimal Perfect Hashing at RAM Throughput* — <https://arxiv.org/pdf/2502.15539v2>
+- *PtrHash: Minimal Perfect Hashing at RAM Throughput* — <https://arxiv.org/abs/2502.15539>
 - *Hash, Displace, and Compress* (CHD) — <https://sources.debian.org/src/cmph/2.0.2-2/papers/esa09.pdf/>
-- P3372R2: *constexpr containers and adaptors* — <https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2024/p3372r2.html>
+- *P3372R2: constexpr containers and adaptors* — <https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2024/p3372r2.html>
