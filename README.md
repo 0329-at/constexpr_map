@@ -320,7 +320,8 @@ xmake run static_map_scale
 [.github/workflows/ci.yml](.github/workflows/ci.yml) 在 `push`、`pull_request` 和 `workflow_dispatch` 时执行：
 
 - **Linux（GCC 16 官方 `gcc:16` 容器）**：release 测试、GLIBCXX 调试测试、演示程序、基准构建与冒烟运行；
-- **Windows（MSYS2 UCRT64 GCC）**：同样的测试、GLIBCXX 调试、演示和基准步骤。
+- **Windows（MSYS2 UCRT64 GCC）**：同样的测试、GLIBCXX 调试、演示和基准步骤；
+- **Formal verification（Ubuntu + Z3）**：安装 `z3-solver` 并运行 `python formal/verify.py` 的机器检查引理。
 
 当前 `xmake run static_map_tests`：**4 个测试用例，2,636 项检查全部通过**。覆盖：
 
@@ -330,7 +331,8 @@ xmake run static_map_scale
 - 随机访问迭代器、`n + it`、`<=>`、`std::reverse_iterator`、`std::ranges::size/empty/find_if`；
 - 编译期诊断：重复键抛 `std::invalid_argument`，恒定哈希导致种子耗尽抛 `std::runtime_error`；
 - 零分配验证：替换全局 `operator new` 后查找与遍历期间分配次数为 0；
-- 类型特征：不可拷贝、不可移动、不可赋值。
+- 类型特征：不可拷贝、不可移动、不可赋值；
+- 形式化属性测试（`tests/test_formal_properties.cpp`）：对所有 `N = 1..64` 的 `consteval` 表检查桶数/负载边界、全部键正确性、缺失键不误报、遍历槽位互异与完整覆盖。
 
 额外验证：
 
@@ -339,7 +341,17 @@ xmake run static_map_scale
 - 演示程序读取 `src/oui_data.hpp` 并正确输出 OUI 键值；
 - 可选的 100k 目标已实际构建并运行（约 54–56 秒编译）；
 - 1,000,000 键的纯 `consteval` 构建**未直接验证**，仅给出基于 100k 实测的估算；
-- Windows x86_64 已在本机验证；Linux GCC 16 由 CI 工作流覆盖（首次推送后执行）；未在 Clang、MSVC、macOS 或 32 位目标上实测。
+- Windows x86_64 已在本机验证；Linux GCC 16 与 Z3 形式化检查由 CI 工作流覆盖（首次推送后执行）；未在 Clang、MSVC、macOS 或 32 位目标上实测。
+- 本机 Z3 5.5.0 下 `python formal/verify.py` 的全部引理通过（每条目标性质的否定均为 unsat）。
+
+### 形式化验证
+
+- [formal/verify.py](formal/verify.py)：用 Z3 证明与实现逐位对应的位向量/整数引理，包括槽位范围、单键 mask 公式、桶下标范围、全部 32 个 2 的幂下的取模恒等式与幂次不变量、自适应桶数的 2 的幂性质与负载范围、`used_words` 索引界。运行：
+  ```powershell
+  python formal/verify.py
+  ```
+- [docs/FORMAL.md](docs/FORMAL.md)：列出 `try_build` 的循环不变式与手工证明、幂次不变量剪枝可靠性、重复键检测完整性、查找与 `operator==` 的论证、Z3 引理清单及明确假设（`Hash`/`KeyEqual` 一致性、非目标与失败路径）。
+- [tests/test_formal_properties.cpp](tests/test_formal_properties.cpp)：在真实 C++ `consteval` 实现上对 `N = 1..64` 做穷举属性检查。
 
 ## 限制与设计取舍
 
