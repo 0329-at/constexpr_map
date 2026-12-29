@@ -134,6 +134,16 @@ public:
 
     static_assert(std::is_copy_constructible_v<value_type>,
                   "static_map requires copy-constructible Key and T");
+    static_assert(std::is_destructible_v<value_type>,
+                  "static_map requires destructible Key and T");
+    static_assert(requires(const hasher& h, const key_type& k) {
+                      static_cast<std::uint64_t>(h(k));
+                  },
+                  "static_map requires Hash to be const-callable and convertible to std::uint64_t");
+    static_assert(requires(const key_equal& eq, const key_type& a, const key_type& b) {
+                      static_cast<bool>(eq(a, b));
+                  },
+                  "static_map requires KeyEqual to be const-callable and convertible to bool");
     static_assert(N < static_cast<size_type>(std::numeric_limits<std::uint32_t>::max()),
                   "static_map supports fewer than UINT32_MAX entries");
     static_assert(bucket_count_value <=
@@ -184,8 +194,8 @@ private:
             return 0;
         } else {
             return static_cast<size_type>(
-                static_cast<std::uint64_t>(high_hash ^ mask) %
-                static_cast<std::uint64_t>(table_size_value));
+                static_cast<std::uint32_t>(high_hash ^ mask) %
+                static_cast<std::uint32_t>(table_size_value));
         }
     }
 
@@ -582,7 +592,7 @@ public:
         return find(key) == end() ? 0 : 1;
     }
 
-    constexpr const mapped_type& at(const key_type& key) const {
+    [[nodiscard]] constexpr const mapped_type& at(const key_type& key) const {
         const auto it = find(key);
         if (it == end()) {
             throw std::out_of_range("static_map::map::at: key not found");
@@ -592,7 +602,7 @@ public:
 
     // Precondition: key is present in the map. Skips the key comparison; the table is full, so
     // only the mask load and the entry load remain.
-    constexpr const mapped_type& at_unchecked(const key_type& key) const
+    [[nodiscard]] constexpr const mapped_type& at_unchecked(const key_type& key) const
         noexcept(noexcept(hash_(key))) {
         if constexpr (N == 0) {
             std::unreachable();

@@ -189,7 +189,7 @@ class map;
   - `static empty()`：`N == 0`；
   - `static bucket_count()`：返回 mask 目录桶数 `B`。基础值为 `bit_ceil(ceil(N/2))`；若 `N != 0 && base > 1 && N < (base / 2) * 3`（即 `N` 刚超过 2 的幂，基础取整使桶负载 `N/B < 1.5`），则 `B = base / 2`，使负载回到 `[2, 3)` 并把 mask 目录减半；`N = 0` 时 `B = 1`。例如 `4097 → 2048`、`65537 → 32768`、`98303 → 32768`、`98304 → 65536`、`100000 → 65536`。
   - `seed()` 返回编译期选中的 64 位种子；`hash_function()` / `key_eq()` 返回策略对象副本。
-- **查找**：
+- **查找**（`find` / `contains` / `count` / `at` / `at_unchecked` 均为 `[[nodiscard]]`）：
   - `find(key)`：返回 `const_iterator`，未找到返回 `end()`；
   - `contains(key)`、`count(key)`（0 或 1）；
   - `at(key)`：未找到抛 `std::out_of_range("static_map::map::at: key not found")`；
@@ -264,7 +264,7 @@ found  = KeyEqual(entry.first, key)
 | ---: | --- | --- |
 | 1,024 键 | 默认 33,554,432 ops 以内 | 小表，通常 1 秒级 |
 | 4,096 键 | 基准目标设置 1,000,000,000 ops | `static_map_benchmark` 同时构建 1024 与 4096 键表 |
-| 100,000 键 | 8,000,000,000 ops + 2,000,000 loop | `static_map_scale` 实测约 54 秒；对象 2,662,152 B |
+| 100,000 键 | 8,000,000,000 ops + 2,000,000 loop | `static_map_scale` 实测约 54–56 秒；对象 2,662,152 B |
 | 1,000,000 键 | 未直接实测 | 预计需要更大的 ops/loop 预算和更长编译时间（分钟级） |
 
 - 手写 `g++` 时可用：
@@ -290,12 +290,12 @@ g++ -std=c++26 -O3 -fconstexpr-ops-limit=... -fconstexpr-loop-limit=... your_fil
 | 4,096 | `static_map::at_unchecked` | 3.3–3.4 | — |
 | 4,096 | `std::unordered_map` | 10.5–10.7 | 9.0–9.5 |
 | 4,096 | `std::map` | 76–79 | 19.9–20.4 |
-| 100,000 | `static_map::map` | 8.5–9.8 | 6.4–6.5 |
+| 100,000 | `static_map::map` | 8.5–10.9 | 6.4–6.8 |
 | 100,000 | `static_map::at_unchecked` | 7.5–8.7 | — |
 | 100,000 | `std::unordered_map` | 37–45 | 8.8–9.5 |
 | 100,000 | `std::map` | 247–294 | 240–295 |
 
-- `static_map` 的命中延迟主要来自一次 64 位混合和两次依赖访存；小表全部驻留缓存时约 3.6–4.1 ns，100k 表受 L3/DRAM 影响约 8.5–9.8 ns。
+- `static_map` 的命中延迟主要来自一次 64 位混合和两次依赖访存；小表全部驻留缓存时约 3.6–4.1 ns，100k 表受 L3/DRAM 影响约 8.5–10.9 ns。
 - OUI 类型每元素 24 字节（`string_view` 16 字节 + key 4 字节 + 填充），对象约 26 字节/元素；`100,000` 键对象为 2,662,152 B。
 - 基准源码：[benchmarks/benchmark.cpp](benchmarks/benchmark.cpp)、[benchmarks/scale_probe.cpp](benchmarks/scale_probe.cpp)。
 
@@ -330,7 +330,7 @@ xmake run static_map_scale
 - 使用 `-D_GLIBCXX_DEBUG -D_GLIBCXX_DEBUG_PEDANTIC -D_GLIBCXX_ASSERTIONS` 编译并运行全部测试通过（2,636 项检查）；
 - 本机 MSYS2 工具链未安装 `libasan` / `libubsan`，因此未提供 ASan/UBSan 结果；
 - 演示程序读取 `src/oui_data.hpp` 并正确输出 OUI 键值；
-- 可选的 100k 目标已实际构建并运行（约 54 秒编译）；
+- 可选的 100k 目标已实际构建并运行（约 54–56 秒编译）；
 - 1,000,000 键的纯 `consteval` 构建**未直接验证**，仅给出基于 100k 实测的估算；
 - 未在 Clang、MSVC、Linux、macOS 或 32 位目标上实测。
 
