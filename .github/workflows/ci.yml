@@ -1,0 +1,103 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux-gcc16:
+    name: Linux (GCC 16)
+    runs-on: ubuntu-latest
+    container:
+      image: gcc:16
+    steps:
+      - name: Install git
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends git ca-certificates
+      - uses: actions/checkout@v4
+      - name: Compiler version
+        run: g++ --version
+      - name: Build and run tests
+        run: |
+          set -eux
+          mkdir -p build
+          g++ -std=c++26 -O2 -Wall -Wextra -Wpedantic -Werror -Iinclude -Itests \
+            tests/test_static_map.cpp tests/test_main.cpp tests/new_counter.cpp \
+            -o build/static_map_tests
+          ./build/static_map_tests
+      - name: GLIBCXX debug tests
+        run: |
+          set -eux
+          g++ -std=c++26 -O1 -g -D_GLIBCXX_DEBUG -D_GLIBCXX_DEBUG_PEDANTIC -D_GLIBCXX_ASSERTIONS \
+            -Wall -Wextra -Wpedantic -Werror -Iinclude -Itests \
+            tests/test_static_map.cpp tests/test_main.cpp tests/new_counter.cpp \
+            -o build/static_map_tests_debug
+          ./build/static_map_tests_debug
+      - name: Demo
+        run: |
+          set -eux
+          g++ -std=c++26 -O2 -Wall -Wextra -Wpedantic -Werror -Iinclude -Isrc \
+            src/main.cpp -o build/static_map_demo
+          ./build/static_map_demo
+      - name: Benchmark build and smoke run
+        run: |
+          set -eux
+          g++ -std=c++26 -O3 -DNDEBUG -fconstexpr-ops-limit=1000000000 \
+            -Wall -Wextra -Wpedantic -Werror -Iinclude benchmarks/benchmark.cpp \
+            -o build/static_map_benchmark
+          ./build/static_map_benchmark
+
+  windows-msys2:
+    name: Windows (MSYS2 UCRT64 GCC)
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: mingw-w64-ucrt-x86_64-gcc
+      - name: Compiler version
+        run: g++ --version
+      - name: Build and run tests
+        run: |
+          set -eux
+          mkdir -p build
+          g++ -std=c++26 -O2 -Wall -Wextra -Wpedantic -Werror -Iinclude -Itests \
+            tests/test_static_map.cpp tests/test_main.cpp tests/new_counter.cpp \
+            -o build/static_map_tests.exe
+          ./build/static_map_tests.exe
+      - name: GLIBCXX debug tests
+        run: |
+          set -eux
+          g++ -std=c++26 -O1 -g -D_GLIBCXX_DEBUG -D_GLIBCXX_DEBUG_PEDANTIC -D_GLIBCXX_ASSERTIONS \
+            -Wall -Wextra -Wpedantic -Werror -Iinclude -Itests \
+            tests/test_static_map.cpp tests/test_main.cpp tests/new_counter.cpp \
+            -o build/static_map_tests_debug.exe
+          ./build/static_map_tests_debug.exe
+      - name: Demo
+        run: |
+          set -eux
+          g++ -std=c++26 -O2 -Wall -Wextra -Wpedantic -Werror -Iinclude -Isrc \
+            src/main.cpp -o build/static_map_demo.exe
+          ./build/static_map_demo.exe
+      - name: Benchmark build and smoke run
+        run: |
+          set -eux
+          g++ -std=c++26 -O3 -DNDEBUG -fconstexpr-ops-limit=1000000000 \
+            -Wall -Wextra -Wpedantic -Werror -Iinclude benchmarks/benchmark.cpp \
+            -o build/static_map_benchmark.exe
+          ./build/static_map_benchmark.exe

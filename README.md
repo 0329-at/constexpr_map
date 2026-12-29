@@ -315,6 +315,13 @@ xmake run static_map_scale
 
 [xmake.lua](xmake.lua) 会在本地存在 `F:\msys2\ucrt64` 时使用 MSYS2 MinGW 工具链，并为基准/规模目标设置 GCC 常量求值预算；其他环境走 xmake 默认工具链检测。
 
+### CI
+
+[.github/workflows/ci.yml](.github/workflows/ci.yml) 在 `push`、`pull_request` 和 `workflow_dispatch` 时执行：
+
+- **Linux（GCC 16 官方 `gcc:16` 容器）**：release 测试、GLIBCXX 调试测试、演示程序、基准构建与冒烟运行；
+- **Windows（MSYS2 UCRT64 GCC）**：同样的测试、GLIBCXX 调试、演示和基准步骤。
+
 当前 `xmake run static_map_tests`：**4 个测试用例，2,636 项检查全部通过**。覆盖：
 
 - `OuiData` 的 `make_map(OuiData)` 自动推导、直接数组显式/隐式 Key/T、临时 `std::to_array`、统一策略模板/实参、`make_map<Key, T>({{...}})` 单列表；
@@ -332,7 +339,7 @@ xmake run static_map_scale
 - 演示程序读取 `src/oui_data.hpp` 并正确输出 OUI 键值；
 - 可选的 100k 目标已实际构建并运行（约 54–56 秒编译）；
 - 1,000,000 键的纯 `consteval` 构建**未直接验证**，仅给出基于 100k 实测的估算；
-- 未在 Clang、MSVC、Linux、macOS 或 32 位目标上实测。
+- Windows x86_64 已在本机验证；Linux GCC 16 由 CI 工作流覆盖（首次推送后执行）；未在 Clang、MSVC、macOS 或 32 位目标上实测。
 
 ## 限制与设计取舍
 
@@ -345,6 +352,12 @@ xmake run static_map_scale
 - 当 `N` 是 2 的幂时构建器可能需要多次种子尝试；32 次内失败抛 `std::runtime_error`。
 - 目录采用 32 位 mask，换来最简的两次访存查找和编译器友好的 `% N`；在极大表和极限缓存压力下，目录仍比理论最紧凑的 MPHF（约 2–3 bits/key）大，但紧凑方案需要更复杂的查询算术，需按目标负载实测后再权衡。
 - `N` 必须小于 `UINT32_MAX`；尺寸/下标计算避免了 `N + 1` / `N + 63` 溢出，但 32 位目标未实测；大规模表需要提高 GCC 常量求值预算并接受分钟级编译时间。
+
+## 许可证
+
+本项目采用 **MITNC-1.1（MIT + No Capture License）**，SPDX 标识为 `LicenseRef-MITNC-1.1`，完整条款见 [LICENSE](LICENSE)。
+
+该许可证在 MIT 式宽松授权之上加入针对特定除外主体/行为的权利保留与文本数据挖掘退出条款，属于 **source-available**，并非 OSI 定义的开源许可证；使用、修改或分发前请阅读完整文本。版权人：Mewfeuille。
 
 ## 参考资料
 

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: LicenseRef-MITNC-1.1
+// Copyright (c) 2026 Mewfeuille
+
 #include <static_map.hpp>
 
 #include <array>

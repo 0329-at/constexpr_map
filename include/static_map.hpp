@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: LicenseRef-MITNC-1.1
+// Copyright (c) 2026 Mewfeuille
+
 #pragma once
 
 // static_map: a single compile-time-only associative container.
